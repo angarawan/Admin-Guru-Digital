@@ -96,14 +96,16 @@ export const LearningImplementationReportView: React.FC<LearningImplementationRe
       const s = records.filter((r) => r.status === 'S').length;
       const i = records.filter((r) => r.status === 'I').length;
       const a = records.filter((r) => r.status === 'A').length;
-      const total = h + s + i + a;
-      const percent = total > 0 ? Math.round((h / total) * 100) : 100;
+      const t = records.filter((r) => r.status === 'T').length;
+      const total = h + s + i + a + t;
+      const percent = total > 0 ? Math.round(((h + t) / total) * 100) : 100;
       return {
         ...st,
         hadir: h,
         sakit: s,
         izin: i,
         alpa: a,
+        terlambat: t,
         total,
         percent,
       };
@@ -279,34 +281,27 @@ export const LearningImplementationReportView: React.FC<LearningImplementationRe
 
       {/* Printable Report Document Container */}
       <div className="bg-white text-slate-900 shadow-xl rounded-2xl p-6 sm:p-10 border border-slate-200 print:border-none print:shadow-none print:p-0 print:rounded-none font-sans">
-        
+        {/* Kop Sekolah untuk bagian isi saat tidak menampilkan cover */}
+        {activeTab !== 'all' && activeTab !== 'cover' && (
+          <div className="mb-6">
+            <img
+              src="/assets/kop_sekolah.png"
+              alt="Kop Sekolah SMA Negeri 1 Tejakula"
+              className="w-full max-w-4xl mx-auto h-auto object-contain block"
+            />
+          </div>
+        )}
+
         {/* ======================= BAGIAN 1: COVER RESMI ======================= */}
         {(activeTab === 'all' || activeTab === 'cover') && (
           <section className="min-h-[920px] flex flex-col justify-between p-8 sm:p-12 border-4 border-double border-slate-800 rounded-xl mb-12 print:mb-0 print:min-h-screen print:border-4 print:border-double print:border-slate-900 page-break-after">
-            {/* Header Instansi */}
-            <div className="text-center space-y-2 border-b-2 border-slate-800 pb-6">
-              <div className="flex items-center justify-center gap-4">
-                {settings.schoolLogo ? (
-                  <img
-                    src={settings.schoolLogo}
-                    alt="Logo Sekolah"
-                    className="w-20 h-20 object-contain mx-auto"
-                  />
-                ) : (
-                  <div className="w-20 h-20 rounded-full border-2 border-slate-800 flex items-center justify-center bg-slate-50 mx-auto text-blue-700">
-                    <School className="w-10 h-10" />
-                  </div>
-                )}
-              </div>
-              <h3 className="text-xs sm:text-sm font-bold tracking-widest uppercase text-slate-600">
-                PEMERINTAH DAERAH PROVINSI / KABUPATEN
-              </h3>
-              <h2 className="text-lg sm:text-xl font-black uppercase tracking-wider text-slate-900">
-                {settings.schoolName || 'SMA NEGERI / SWASTA INDONESIA'}
-              </h2>
-              <p className="text-xs text-slate-500 max-w-lg mx-auto">
-                Jl. Pendidikan Olahraga dan Kepemudaan No. 1 • Telp: (021) 123456 • Website / Belajar.id
-              </p>
+            {/* Kop Sekolah Resmi */}
+            <div className="pb-4">
+              <img
+                src="/assets/kop_sekolah.png"
+                alt="Kop Sekolah SMA Negeri 1 Tejakula"
+                className="w-full max-w-3xl mx-auto h-auto object-contain block"
+              />
             </div>
 
             {/* Judul Laporan */}
@@ -494,6 +489,9 @@ export const LearningImplementationReportView: React.FC<LearningImplementationRe
                       <th className="border border-slate-800 px-2 py-2 text-center w-12 bg-rose-50 text-rose-800">
                         A
                       </th>
+                      <th className="border border-slate-800 px-2 py-2 text-center w-12 bg-purple-50 text-purple-800">
+                        T
+                      </th>
                       <th className="border border-slate-800 px-2 py-2 text-center w-16 font-mono">Total</th>
                       <th className="border border-slate-800 px-2 py-2 text-center w-20 font-bold">% Hadir</th>
                       <th className="border border-slate-800 px-2 py-2 text-center w-24">Status</th>
@@ -530,6 +528,9 @@ export const LearningImplementationReportView: React.FC<LearningImplementationRe
                           </td>
                           <td className="border border-slate-800 px-2 py-1.5 text-center font-mono font-bold text-rose-700 bg-rose-50/30">
                             {st.alpa}
+                          </td>
+                          <td className="border border-slate-800 px-2 py-1.5 text-center font-mono font-bold text-purple-700 bg-purple-50/30">
+                            {st.terlambat}
                           </td>
                           <td className="border border-slate-800 px-2 py-1.5 text-center font-mono font-bold">
                             {st.total}

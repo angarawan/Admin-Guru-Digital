@@ -56,7 +56,7 @@ export interface ScheduleItem {
   notes: string;
 }
 
-export type AttendanceStatus = 'H' | 'S' | 'I' | 'A';
+export type AttendanceStatus = 'H' | 'S' | 'I' | 'A' | 'T';
 
 export interface AttendanceRecord {
   id: string;
@@ -101,7 +101,8 @@ export interface KnowledgeAssessment {
   classId: string;
   subject: string;
   topic: string;
-  assessmentType: 'Formatif' | 'Sumatif' | 'Tugas' | 'Ulangan Harian' | 'PTS' | 'PAS' | 'Lainnya';
+  tpNumber?: number; // 1 to 5
+  assessmentType: 'Formatif' | 'Sumatif' | 'Tugas' | 'Ulangan Harian' | 'STS' | 'SAS' | 'PTS' | 'PAS' | 'Lainnya';
   studentId: string;
   studentName: string;
   score: number;
@@ -112,8 +113,10 @@ export interface KnowledgeAssessment {
 
 export interface SkillAssessmentIndicator {
   name: string;
-  score: number; // 1 to 4
+  score: number; // numeric score within [minScore, maxScore]
   weight: number; // e.g. 1
+  minScore?: number;
+  maxScore?: number;
 }
 
 export interface SkillAssessment {
@@ -122,6 +125,7 @@ export interface SkillAssessment {
   classId: string;
   subject: string;
   topic: string;
+  tpNumber?: number; // 1 to 5
   practiceType: string;
   studentId: string;
   studentName: string;
@@ -213,6 +217,7 @@ export type NavigationMenu =
   | 'absensi'
   | 'jurnal'
   | 'nilai_pengetahuan'
+  | 'nilai_sts_sas'
   | 'nilai_keterampilan'
   | 'nilai_sikap'
   | 'pendampingan'

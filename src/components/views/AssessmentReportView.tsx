@@ -21,6 +21,7 @@ import {
   AttitudeAssessment,
   AppSettings,
 } from '../../types';
+import { SchoolKopHeader } from '../ui/SchoolKopHeader';
 
 interface AssessmentReportViewProps {
   students: Student[];
@@ -438,40 +439,24 @@ export const AssessmentReportView: React.FC<AssessmentReportViewProps> = ({
 
       {/* Printable Assessment Document Container */}
       <div className="bg-white text-slate-900 shadow-xl rounded-2xl p-6 sm:p-10 border border-slate-200 print:border-none print:shadow-none print:p-0 print:rounded-none font-sans">
-        {/* Official Kop Penilaian */}
-        <div className="border-b-2 border-slate-900 pb-4 mb-6">
-          <div className="flex items-center justify-between gap-4">
-            <div className="flex items-center gap-3">
-              {settings.schoolLogo ? (
-                <img
-                  src={settings.schoolLogo}
-                  alt="Logo"
-                  className="w-14 h-14 object-contain print:w-12 print:h-12"
-                />
-              ) : (
-                <div className="w-14 h-14 rounded-full border-2 border-slate-800 flex items-center justify-center bg-slate-50 text-emerald-700 print:w-12 print:h-12">
-                  <School className="w-7 h-7" />
-                </div>
-              )}
-              <div>
-                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600">
-                  {settings.schoolName || 'SMA NEGERI / SWASTA INDONESIA'}
-                </h3>
-                <h1 className="text-lg sm:text-xl font-black uppercase text-slate-900 tracking-tight">
-                  LAPORAN PENILAIAN CAPAIAN PEMBELAJARAN (LEGER NILAI)
-                </h1>
-                <p className="text-xs font-semibold text-slate-700">
-                  Mata Pelajaran: {settings.subject || 'PJOK'} • Kelas: {selectedClassName} • Semester: {selectedSemester} • Tahun Ajaran: {settings.academicYear || '2024/2025'}
-                </p>
-              </div>
-            </div>
-
-            <div className="text-right text-[11px] hidden sm:block border-l border-slate-300 pl-4">
-              <div><strong>KKTP Satuan Pendidikan:</strong> {kktpScore}</div>
-              <div><strong>Guru Pengampu:</strong> {settings.teacherName || '-'}</div>
-              <div><strong>NIP:</strong> {settings.teacherNip || '-'}</div>
-            </div>
-          </div>
+        {/* Official Kop Penilaian (Kop Sekolah) */}
+        <div className="mb-6">
+          <SchoolKopHeader
+            forceLight
+            title="LAPORAN PENILAIAN CAPAIAN PEMBELAJARAN (LEGER NILAI)"
+            subtitle={
+              <span className="font-semibold text-slate-700">
+                Mata Pelajaran: {settings.subject || 'PJOK'} • Kelas: {selectedClassName} • Semester: {selectedSemester} • Tahun Ajaran: {settings.academicYear || '2024/2025'}
+              </span>
+            }
+            rightMeta={
+              <>
+                <div><strong>KKTP Satuan Pendidikan:</strong> {kktpScore}</div>
+                <div><strong>Guru Pengampu:</strong> {settings.teacherName || '-'}</div>
+                <div><strong>NIP:</strong> {settings.teacherNip || '-'}</div>
+              </>
+            }
+          />
         </div>
 
         {/* ======================= TAB 1: REKAPITULASI NILAI AKHIR (LEGER) ======================= */}

@@ -12,6 +12,7 @@ import {
   ClassItem,
   AppSettings,
 } from '../../types';
+import { SchoolKopHeader } from '../ui/SchoolKopHeader';
 
 interface JournalRecapViewProps {
   journals: TeachingJournal[];
@@ -221,23 +222,11 @@ export const JournalRecapView: React.FC<JournalRecapViewProps> = ({
 
       {/* Printable Area Wrapper */}
       <div className="printable-area bg-white dark:bg-slate-900 rounded-xl border border-slate-200/90 dark:border-slate-800 shadow-2xs p-6 space-y-4">
-        {/* Printable Official Header */}
-        <div className="flex items-center justify-center gap-4 border-b-2 border-slate-800 dark:border-slate-700 pb-3">
-          {settings.schoolLogo && (
-            <img
-              src={settings.schoolLogo}
-              alt="Logo Sekolah"
-              className="w-16 h-16 sm:w-20 sm:h-20 object-contain shrink-0"
-            />
-          )}
-          <div className="text-center flex-1">
-            <h3 className="text-xs sm:text-sm font-bold tracking-wider uppercase text-slate-800 dark:text-slate-200">
-              {settings.schoolName || 'KEMENTERIAN PENDIDIKAN, KEBUDAYAAN, RISET, DAN TEKNOLOGI'}
-            </h3>
-            <h2 className="text-base sm:text-lg font-extrabold uppercase text-slate-950 dark:text-white mt-0.5">
-              BUKU JURNAL AGENDA GURU MENGAJAR
-            </h2>
-            <div className="text-xs text-slate-600 dark:text-slate-400 mt-1 flex flex-wrap justify-center gap-3">
+        {/* Printable Official Header (Kop Sekolah) */}
+        <SchoolKopHeader
+          title="BUKU JURNAL AGENDA GURU MENGAJAR"
+          subtitle={
+            <>
               <span>
                 Guru Pengajar: <strong className="text-slate-900 dark:text-white">{settings.teacherName}</strong>
               </span>
@@ -253,9 +242,9 @@ export const JournalRecapView: React.FC<JournalRecapViewProps> = ({
               <span>
                 Tahun Ajaran: <strong className="text-slate-900 dark:text-white">{academicYear}</strong> ({semester})
               </span>
-            </div>
-          </div>
-        </div>
+            </>
+          }
+        />
 
         {/* Counter Summary Strip */}
         <div className="flex items-center justify-between p-3 bg-blue-50/60 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900/60 rounded-lg text-xs">
@@ -348,7 +337,7 @@ export const JournalRecapView: React.FC<JournalRecapViewProps> = ({
           </div>
 
           <div className="text-right">
-            <p className="text-slate-500 dark:text-slate-400">Makassar, {new Date().toISOString().split('T')[0]}</p>
+            <p className="text-slate-500 dark:text-slate-400">Tejakula, {new Date().toISOString().split('T')[0]}</p>
             <p className="font-semibold text-slate-800 dark:text-slate-200">Guru Pengajar</p>
             <div className="h-16" />
             <p className="font-bold underline uppercase text-slate-900 dark:text-white">{settings.teacherName || 'Guru Pengajar'}</p>

@@ -14,6 +14,7 @@ import {
   AppSettings,
 } from '../../types';
 import { normalizeClassKey } from '../../services/storage';
+import { SchoolKopHeader } from '../ui/SchoolKopHeader';
 
 interface AttendanceRecapViewProps {
   students: Student[];
@@ -40,15 +41,15 @@ export const AttendanceRecapView: React.FC<AttendanceRecapViewProps> = ({
     }
   }, [classes, selectedClassId]);
 
-  // Default date range: start of month to today
-  const now = new Date();
-  const firstDayOfMonth = new Date(now.getFullYear(), now.getMonth(), 1)
-    .toISOString()
-    .split('T')[0];
-  const todayStr = now.toISOString().split('T')[0];
+  // Default date range: all dates in selected academic year & semester (user can narrow with inputs)
+  const formattedToday = new Date().toLocaleDateString('id-ID', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  });
 
-  const [startDate, setStartDate] = useState<string>(firstDayOfMonth);
-  const [endDate, setEndDate] = useState<string>(todayStr);
+  const [startDate, setStartDate] = useState<string>('');
+  const [endDate, setEndDate] = useState<string>('');
 
   const activeClass = classes.find((c) => c.id === selectedClassId);
 
@@ -85,37 +86,72 @@ export const AttendanceRecapView: React.FC<AttendanceRecapViewProps> = ({
       const matchSem = !semester || a.semester === semester;
       return matchClass && matchDate && matchYear && matchSem;
     });
-  }, [attendance, selectedClassId, startDate, endDate, academicYear, semester]);
+  }, [attendance, selectedClassId, activeClass, startDate, endDate, academicYear, semester]);
 
-  // Aggregate attendance per student
+  // Unique chronological dates recorded in filteredAttendance
+  const uniqueDates = useMemo(() => {
+    const dateSet = new Set<string>();
+    filteredAttendance.forEach((r) => {
+      if (r.date) dateSet.add(r.date);
+    });
+    return Array.from(dateSet).sort((a, b) => a.localeCompare(b));
+  }, [filteredAttendance]);
+
+  const formatDateShort = (dateStr: string) => {
+    const parts = dateStr.split('-');
+    if (parts.length === 3) {
+      return `${parts[2]}/${parts[1]}`;
+    }
+    return dateStr;
+  };
+
+  // Aggregate attendance per student including per-date map and weighted score
+  // Rumus nilai kehadiran: [(H×1,00) + (S×0,90) + (I×0,80) + (A×0,00)] / Total Pertemuan × 100
+  // Status T (Terlambat) dihitung hadir (bobot 1,00) dalam komponen H/kehadiran
   const studentStats = useMemo(() => {
     return classStudents.map((st) => {
       const records = filteredAttendance.filter((a) => a.studentId === st.id);
+      const byDate: Record<string, string> = {};
+
+      uniqueDates.forEach((d) => {
+        const dayRecords = records.filter((r) => r.date === d);
+        if (dayRecords.length > 0) {
+          const uniqueStatuses = Array.from(new Set(dayRecords.map((r) => r.status)));
+          byDate[d] = uniqueStatuses.join('/');
+        }
+      });
+
       const h = records.filter((r) => r.status === 'H').length;
       const s = records.filter((r) => r.status === 'S').length;
       const i = records.filter((r) => r.status === 'I').length;
       const a = records.filter((r) => r.status === 'A').length;
-      const total = h + s + i + a;
-      const percentage = total > 0 ? Math.round((h / total) * 100) : 0;
+      const t = records.filter((r) => r.status === 'T').length;
+      const total = h + s + i + a + t;
+
+      const weightedPoints = (h + t) * 1.0 + s * 0.9 + i * 0.8 + a * 0.0;
+      const percentage = total > 0 ? Math.round((weightedPoints / total) * 1000) / 10 : 0;
 
       return {
         student: st,
+        byDate,
         h,
         s,
         i,
         a,
+        t,
         total,
         percentage,
       };
     });
-  }, [classStudents, filteredAttendance]);
+  }, [classStudents, filteredAttendance, uniqueDates]);
 
-  // Class overall averages
+  // Class overall totals & per-date summaries
   const classTotals = useMemo(() => {
     let sumH = 0;
     let sumS = 0;
     let sumI = 0;
     let sumA = 0;
+    let sumT = 0;
     let sumTotal = 0;
 
     studentStats.forEach((st) => {
@@ -123,45 +159,64 @@ export const AttendanceRecapView: React.FC<AttendanceRecapViewProps> = ({
       sumS += st.s;
       sumI += st.i;
       sumA += st.a;
+      sumT += st.t;
       sumTotal += st.total;
     });
 
-    const avgRate = sumTotal > 0 ? Math.round((sumH / sumTotal) * 100) : 0;
+    const perDateTotals: Record<string, { present: number; marked: number; detail: string }> = {};
+    uniqueDates.forEach((d) => {
+      const dayRecs = filteredAttendance.filter((r) => r.date === d);
+      const dH = dayRecs.filter((r) => r.status === 'H').length;
+      const dT = dayRecs.filter((r) => r.status === 'T').length;
+      const dS = dayRecs.filter((r) => r.status === 'S').length;
+      const dI = dayRecs.filter((r) => r.status === 'I').length;
+      const dA = dayRecs.filter((r) => r.status === 'A').length;
+      perDateTotals[d] = {
+        present: dH + dT,
+        marked: dayRecs.length,
+        detail: `H:${dH} S:${dS} I:${dI} A:${dA} T:${dT}`,
+      };
+    });
 
-    return { sumH, sumS, sumI, sumA, sumTotal, avgRate };
-  }, [studentStats]);
+    const weightedSum = (sumH + sumT) * 1.0 + sumS * 0.9 + sumI * 0.8;
+    const avgRate = sumTotal > 0 ? Math.round((weightedSum / sumTotal) * 1000) / 10 : 0;
 
-  // CSV Export
+    return { sumH, sumS, sumI, sumA, sumT, sumTotal, avgRate, perDateTotals };
+  }, [studentStats, uniqueDates, filteredAttendance]);
+
+  // CSV Export (TANPA NIS, lengkap per tanggal & jumlah)
   const handleExportCsv = () => {
     const headers = [
       'No',
-      'NIS',
       'Nama Murid',
+      ...uniqueDates.map((d) => d),
       'Hadir (H)',
       'Sakit (S)',
       'Izin (I)',
       'Alpa (A)',
+      'Terlambat (T)',
       'Total Pertemuan',
-      'Persentase Kehadiran (%)',
+      'Nilai Kehadiran (%)',
     ];
 
     const rows = studentStats.map((item, idx) => [
       idx + 1,
-      `"${item.student.nis}"`,
       `"${item.student.name}"`,
+      ...uniqueDates.map((d) => item.byDate[d] || '-'),
       item.h,
       item.s,
       item.i,
       item.a,
+      item.t,
       item.total,
       `${item.percentage}%`,
     ]);
 
     const csvContent =
-      'data:text/csv;charset=utf-8,' +
+      'data:text/csv;charset=utf-8,\uFEFF' +
       [
         `"REKAPAN ABSENSI KELAS ${activeClass?.name || selectedClassId}"`,
-        `"Periode: ${startDate} s.d ${endDate} | Tahun Ajaran ${academicYear} (${semester})"`,
+        `"Periode: ${startDate || 'Awal'} s.d ${endDate || 'Sekarang'} | Tahun Ajaran ${academicYear} (${semester})"`,
         headers.join(','),
         ...rows.map((r) => r.join(',')),
       ].join('\n');
@@ -171,7 +226,7 @@ export const AttendanceRecapView: React.FC<AttendanceRecapViewProps> = ({
     link.setAttribute('href', encodedUri);
     link.setAttribute(
       'download',
-      `Rekapan_Absensi_${activeClass?.name}_${startDate}_sd_${endDate}.csv`
+      `Rekapan_Absensi_${activeClass?.name}_${startDate || 'Semua'}_sd_${endDate || 'Sekarang'}.csv`
     );
     document.body.appendChild(link);
     link.click();
@@ -182,6 +237,15 @@ export const AttendanceRecapView: React.FC<AttendanceRecapViewProps> = ({
     window.print();
   };
 
+  const getDateTextClass = (status: string) => {
+    if (status === 'H') return 'text-emerald-700 dark:text-emerald-400 font-bold';
+    if (status === 'S') return 'text-blue-700 dark:text-blue-400 font-bold';
+    if (status === 'I') return 'text-amber-700 dark:text-amber-400 font-bold';
+    if (status === 'A') return 'text-rose-700 dark:text-rose-400 font-bold';
+    if (status === 'T') return 'text-purple-700 dark:text-purple-400 font-bold';
+    return 'text-slate-600 dark:text-slate-300 font-semibold';
+  };
+
   return (
     <div className="space-y-5">
       {/* Page Header */}
@@ -189,10 +253,10 @@ export const AttendanceRecapView: React.FC<AttendanceRecapViewProps> = ({
         <div>
           <h2 className="text-lg font-bold text-slate-900 dark:text-white tracking-tight flex items-center gap-2">
             <FileSpreadsheet className="w-5 h-5 text-blue-600 dark:text-blue-400" />
-            Rekapan Absensi
+            Rekapitulasi Kehadiran Murid
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Laporan rekapitulasi kehadiran murid periodik dengan kalkulasi persentase, ekspor CSV, dan cetak PDF.
+            Rekap kehadiran per tanggal beserta jumlah keseluruhan H, S, I, A, T dan nilai kehadiran otomatis.
           </p>
         </div>
 
@@ -200,7 +264,7 @@ export const AttendanceRecapView: React.FC<AttendanceRecapViewProps> = ({
           <button
             type="button"
             onClick={handleExportCsv}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-700 shadow-2xs transition-colors"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-xs font-semibold hover:bg-slate-50 dark:hover:bg-slate-700 shadow-2xs transition-colors cursor-pointer"
           >
             <Download className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
             Ekspor CSV
@@ -208,7 +272,7 @@ export const AttendanceRecapView: React.FC<AttendanceRecapViewProps> = ({
           <button
             type="button"
             onClick={handlePrint}
-            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-xs transition-colors"
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold shadow-xs transition-colors cursor-pointer"
           >
             <Printer className="w-4 h-4" />
             Cetak PDF / Print
@@ -283,90 +347,111 @@ export const AttendanceRecapView: React.FC<AttendanceRecapViewProps> = ({
       </div>
 
       {/* Printable Area Wrapper */}
-      <div className="printable-area bg-white dark:bg-slate-900 rounded-xl border border-slate-200/90 dark:border-slate-800 shadow-2xs p-6 space-y-4">
-        {/* Printable Official Header */}
-        <div className="flex items-center justify-center gap-4 border-b-2 border-slate-800 dark:border-slate-700 pb-3">
-          {settings.schoolLogo && (
-            <img
-              src={settings.schoolLogo}
-              alt="Logo Sekolah"
-              className="w-16 h-16 sm:w-20 sm:h-20 object-contain shrink-0"
-            />
-          )}
-          <div className="text-center flex-1">
-            <h3 className="text-xs sm:text-sm font-bold tracking-wider uppercase text-slate-800 dark:text-slate-200">
-              {settings.schoolName || 'KEMENTERIAN PENDIDIKAN, KEBUDAYAAN, RISET, DAN TEKNOLOGI'}
-            </h3>
-            <h2 className="text-base sm:text-lg font-extrabold uppercase text-slate-950 dark:text-white mt-0.5">
-              REKAPITULASI KEHADIRAN MURID
-            </h2>
-            <div className="text-xs text-slate-600 dark:text-slate-400 mt-1 flex flex-wrap justify-center gap-3">
-              <span>
-                Kelas: <strong className="text-slate-900 dark:text-white">{activeClass?.name}</strong>
-              </span>
-              <span>·</span>
-              <span>
-                Periode:{' '}
-                <strong className="text-slate-900 dark:text-white font-mono">
-                  {startDate || 'Awal'} s.d {endDate || 'Sekarang'}
-                </strong>
-              </span>
-              <span>·</span>
-              <span>
-                Tahun Ajaran: <strong className="text-slate-900 dark:text-white">{academicYear}</strong> ({semester})
-              </span>
-            </div>
-          </div>
-        </div>
+      <div className="printable-area bg-white dark:bg-slate-900 rounded-xl border border-slate-200/90 dark:border-slate-800 shadow-2xs p-4 sm:p-6 space-y-4">
+        {/* Printable Official Header (Kop Sekolah) */}
+        <SchoolKopHeader title="REKAPITULASI KEHADIRAN MURID" />
 
-        {/* Counter Summary Strip */}
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-center text-xs">
-          <div className="p-2.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/60">
-            <span className="font-semibold text-emerald-700 dark:text-emerald-400 block text-[11px]">Total Hadir</span>
-            <span className="text-lg font-bold text-emerald-950 dark:text-emerald-200 font-mono tabular-nums">
-              {classTotals.sumH}
-            </span>
-          </div>
-          <div className="p-2.5 rounded-lg bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800/60">
-            <span className="font-semibold text-blue-700 dark:text-blue-400 block text-[11px]">Total Sakit</span>
-            <span className="text-lg font-bold text-blue-950 dark:text-blue-200 font-mono tabular-nums">
-              {classTotals.sumS}
-            </span>
-          </div>
-          <div className="p-2.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60">
-            <span className="font-semibold text-amber-700 dark:text-amber-400 block text-[11px]">Total Izin</span>
-            <span className="text-lg font-bold text-amber-950 dark:text-amber-200 font-mono tabular-nums">
-              {classTotals.sumI}
-            </span>
-          </div>
-          <div className="p-2.5 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/60">
-            <span className="font-semibold text-rose-700 dark:text-rose-400 block text-[11px]">Total Alpa</span>
-            <span className="text-lg font-bold text-rose-950 dark:text-rose-200 font-mono tabular-nums">
-              {classTotals.sumA}
-            </span>
-          </div>
-          <div className="p-2.5 rounded-lg bg-slate-900 dark:bg-slate-800 text-white border border-slate-800 dark:border-slate-700">
-            <span className="font-medium text-slate-300 block text-[11px]">Rata-rata Kelas</span>
-            <span className="text-lg font-bold text-white font-mono tabular-nums">
-              {classTotals.avgRate}%
-            </span>
-          </div>
-        </div>
-
-        {/* Attendance Recap Table */}
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs text-slate-800 dark:text-slate-200 border-collapse">
-            <thead className="bg-slate-100 dark:bg-slate-800 text-[11px] font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider border-y border-slate-300 dark:border-slate-700">
+        {/* Aligned Metadata Block */}
+        <div className="pb-2.5 border-b border-slate-200 dark:border-slate-700">
+          <table className="text-xs text-slate-800 dark:text-slate-200">
+            <tbody>
               <tr>
-                <th className="py-2 px-3 text-center w-12 border-r border-slate-200 dark:border-slate-700">No</th>
-                <th className="py-2 px-3 w-28 border-r border-slate-200 dark:border-slate-700">NIS</th>
-                <th className="py-2 px-3 border-r border-slate-200 dark:border-slate-700">Nama Murid</th>
-                <th className="py-2 px-3 text-center w-16 border-r border-slate-200 dark:border-slate-700 bg-emerald-50/50 dark:bg-emerald-950/30">H</th>
-                <th className="py-2 px-3 text-center w-16 border-r border-slate-200 dark:border-slate-700 bg-blue-50/50 dark:bg-blue-950/30">S</th>
-                <th className="py-2 px-3 text-center w-16 border-r border-slate-200 dark:border-slate-700 bg-amber-50/50 dark:bg-amber-950/30">I</th>
-                <th className="py-2 px-3 text-center w-16 border-r border-slate-200 dark:border-slate-700 bg-rose-50/50 dark:bg-rose-950/30">A</th>
-                <th className="py-2 px-3 text-center w-24 border-r border-slate-200 dark:border-slate-700">Total Sesi</th>
-                <th className="py-2 px-3 text-center w-28">% Kehadiran</th>
+                <td className="py-0.5 pr-3 font-medium text-slate-600 dark:text-slate-400 whitespace-nowrap">Nama Sekolah</td>
+                <td className="py-0.5 pr-2 font-semibold">:</td>
+                <td className="py-0.5 font-bold text-slate-900 dark:text-white">{settings.schoolName || '-'}</td>
+              </tr>
+              <tr>
+                <td className="py-0.5 pr-3 font-medium text-slate-600 dark:text-slate-400 whitespace-nowrap">Mata Pelajaran</td>
+                <td className="py-0.5 pr-2 font-semibold">:</td>
+                <td className="py-0.5 font-bold text-slate-900 dark:text-white">{settings.subject || '-'}</td>
+              </tr>
+              <tr>
+                <td className="py-0.5 pr-3 font-medium text-slate-600 dark:text-slate-400 whitespace-nowrap">Kelas</td>
+                <td className="py-0.5 pr-2 font-semibold">:</td>
+                <td className="py-0.5 font-bold text-slate-900 dark:text-white">{activeClass?.name || '-'}</td>
+              </tr>
+              <tr>
+                <td className="py-0.5 pr-3 font-medium text-slate-600 dark:text-slate-400 whitespace-nowrap">Semester</td>
+                <td className="py-0.5 pr-2 font-semibold">:</td>
+                <td className="py-0.5 font-bold text-slate-900 dark:text-white">{semester}</td>
+              </tr>
+              <tr>
+                <td className="py-0.5 pr-3 font-medium text-slate-600 dark:text-slate-400 whitespace-nowrap">Periode</td>
+                <td className="py-0.5 pr-2 font-semibold">:</td>
+                <td className="py-0.5 font-bold text-slate-900 dark:text-white">
+                  {startDate || 'Awal'} s.d {endDate || 'Sekarang'} ({uniqueDates.length} Pertemuan)
+                </td>
+              </tr>
+              <tr>
+                <td className="py-0.5 pr-3 font-medium text-slate-600 dark:text-slate-400 whitespace-nowrap">Tahun Ajaran</td>
+                <td className="py-0.5 pr-2 font-semibold">:</td>
+                <td className="py-0.5 font-bold text-slate-900 dark:text-white">{academicYear}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        {/* Attendance Recap Table (Per Tanggal + Jumlah Semua, Tanpa NIS) */}
+        <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-lg">
+          <table className="w-full text-left text-xs text-slate-800 dark:text-slate-200 border-collapse">
+            <thead className="bg-slate-100 dark:bg-slate-800 text-[11px] font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider border-b border-slate-300 dark:border-slate-700">
+              <tr className="border-b border-slate-200 dark:border-slate-700">
+                <th rowSpan={2} className="py-2 px-2.5 text-center w-10 border-r border-slate-200 dark:border-slate-700 align-middle">
+                  No
+                </th>
+                <th
+                  rowSpan={2}
+                  className="sticky left-0 z-20 bg-slate-100 dark:bg-slate-800 py-2 px-3 min-w-[160px] sm:min-w-[210px] border-r border-slate-300 dark:border-slate-600 shadow-[3px_0_6px_-2px_rgba(0,0,0,0.08)] align-middle"
+                >
+                  Nama Murid
+                </th>
+                <th
+                  colSpan={Math.max(1, uniqueDates.length)}
+                  className="py-1.5 px-2 text-center border-r border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800/80"
+                >
+                  Kehadiran Per Tanggal ({uniqueDates.length} Pertemuan)
+                </th>
+                <th colSpan={7} className="py-1.5 px-2 text-center bg-blue-50/60 dark:bg-blue-950/30">
+                  Jumlah Keseluruhan
+                </th>
+              </tr>
+              <tr>
+                {uniqueDates.length > 0 ? (
+                  uniqueDates.map((d) => (
+                    <th
+                      key={d}
+                      title={`Tanggal: ${d}`}
+                      className="py-1.5 px-1.5 text-center min-w-[44px] font-mono text-[10px] border-r border-slate-200 dark:border-slate-700 whitespace-nowrap"
+                    >
+                      {formatDateShort(d)}
+                    </th>
+                  ))
+                ) : (
+                  <th className="py-1.5 px-3 text-center text-[10px] font-normal text-slate-400 border-r border-slate-200 dark:border-slate-700">
+                    Belum ada catatan tanggal
+                  </th>
+                )}
+                <th className="py-1.5 px-2 text-center w-10 border-r border-slate-200 dark:border-slate-700 bg-emerald-50/60 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300">
+                  H
+                </th>
+                <th className="py-1.5 px-2 text-center w-10 border-r border-slate-200 dark:border-slate-700 bg-blue-50/60 dark:bg-blue-950/30 text-blue-700 dark:text-blue-300">
+                  S
+                </th>
+                <th className="py-1.5 px-2 text-center w-10 border-r border-slate-200 dark:border-slate-700 bg-amber-50/60 dark:bg-amber-950/30 text-amber-700 dark:text-amber-300">
+                  I
+                </th>
+                <th className="py-1.5 px-2 text-center w-10 border-r border-slate-200 dark:border-slate-700 bg-rose-50/60 dark:bg-rose-950/30 text-rose-700 dark:text-rose-300">
+                  A
+                </th>
+                <th className="py-1.5 px-2 text-center w-10 border-r border-slate-200 dark:border-slate-700 bg-purple-50/60 dark:bg-purple-950/30 text-purple-700 dark:text-purple-300">
+                  T
+                </th>
+                <th className="py-1.5 px-2 text-center w-14 border-r border-slate-200 dark:border-slate-700">
+                  Total
+                </th>
+                <th className="py-1.5 px-2.5 text-center w-20" title="[(H×1,00)+(S×0,90)+(I×0,80)+(A×0,00)] / Total × 100">
+                  Nilai (%)
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
@@ -374,40 +459,64 @@ export const AttendanceRecapView: React.FC<AttendanceRecapViewProps> = ({
                 studentStats.map((item, idx) => {
                   const isWarning = item.percentage < 75 && item.total > 0;
                   return (
-                    <tr key={item.student.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors">
-                      <td className="py-2 px-3 text-center font-mono text-slate-500 dark:text-slate-400 tabular-nums border-r border-slate-200 dark:border-slate-700">
+                    <tr key={item.student.id} className="group hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors">
+                      <td className="py-2 px-2.5 text-center font-mono text-slate-500 dark:text-slate-400 tabular-nums border-r border-slate-200 dark:border-slate-700">
                         {idx + 1}
                       </td>
-                      <td className="py-2 px-3 font-mono font-medium text-slate-800 dark:text-slate-200 tabular-nums border-r border-slate-200 dark:border-slate-700">
-                        {item.student.nis}
-                      </td>
-                      <td className="py-2 px-3 font-semibold text-slate-900 dark:text-white border-r border-slate-200 dark:border-slate-700">
+                      <td className="sticky left-0 z-10 bg-white dark:bg-slate-900 group-hover:bg-slate-50 dark:group-hover:bg-slate-800/95 py-2 px-3 font-semibold text-slate-900 dark:text-white border-r border-slate-300 dark:border-slate-600 shadow-[3px_0_6px_-2px_rgba(0,0,0,0.08)]">
                         {item.student.name}
                       </td>
-                      <td className="py-2 px-3 text-center font-mono font-bold text-emerald-700 dark:text-emerald-400 bg-emerald-50/20 dark:bg-emerald-950/20 border-r border-slate-200 dark:border-slate-700 tabular-nums">
+
+                      {/* Per-date cells: langsung hurufnya saja tanpa kotak */}
+                      {uniqueDates.length > 0 ? (
+                        uniqueDates.map((d) => {
+                          const stVal = item.byDate[d];
+                          return (
+                            <td
+                              key={d}
+                              title={`${item.student.name} (${d}): ${stVal || 'Tidak ada catatan'}`}
+                              className={`py-2 px-1.5 text-center font-mono text-xs border-r border-slate-200 dark:border-slate-700 ${
+                                stVal ? getDateTextClass(stVal) : 'text-slate-300 dark:text-slate-600'
+                              }`}
+                            >
+                              {stVal || '-'}
+                            </td>
+                          );
+                        })
+                      ) : (
+                        <td className="py-2 px-3 text-center text-slate-400 border-r border-slate-200 dark:border-slate-700">
+                          -
+                        </td>
+                      )}
+
+                      {/* Totals H, S, I, A, T, Total, % */}
+                      <td className="py-2 px-2 text-center font-mono font-bold text-emerald-700 dark:text-emerald-400 bg-emerald-50/20 dark:bg-emerald-950/20 border-r border-slate-200 dark:border-slate-700 tabular-nums">
                         {item.h}
                       </td>
-                      <td className="py-2 px-3 text-center font-mono text-blue-700 dark:text-blue-400 bg-blue-50/20 dark:bg-blue-950/20 border-r border-slate-200 dark:border-slate-700 tabular-nums">
+                      <td className="py-2 px-2 text-center font-mono text-blue-700 dark:text-blue-400 bg-blue-50/20 dark:bg-blue-950/20 border-r border-slate-200 dark:border-slate-700 tabular-nums">
                         {item.s}
                       </td>
-                      <td className="py-2 px-3 text-center font-mono text-amber-700 dark:text-amber-400 bg-amber-50/20 dark:bg-amber-950/20 border-r border-slate-200 dark:border-slate-700 tabular-nums">
+                      <td className="py-2 px-2 text-center font-mono text-amber-700 dark:text-amber-400 bg-amber-50/20 dark:bg-amber-950/20 border-r border-slate-200 dark:border-slate-700 tabular-nums">
                         {item.i}
                       </td>
-                      <td className="py-2 px-3 text-center font-mono text-rose-700 dark:text-rose-400 bg-rose-50/20 dark:bg-rose-950/20 border-r border-slate-200 dark:border-slate-700 tabular-nums font-bold">
+                      <td className="py-2 px-2 text-center font-mono text-rose-700 dark:text-rose-400 bg-rose-50/20 dark:bg-rose-950/20 border-r border-slate-200 dark:border-slate-700 tabular-nums font-bold">
                         {item.a}
                       </td>
-                      <td className="py-2 px-3 text-center font-mono font-medium text-slate-700 dark:text-slate-300 border-r border-slate-200 dark:border-slate-700 tabular-nums">
+                      <td className="py-2 px-2 text-center font-mono text-purple-700 dark:text-purple-400 bg-purple-50/20 dark:bg-purple-950/20 border-r border-slate-200 dark:border-slate-700 tabular-nums font-bold">
+                        {item.t}
+                      </td>
+                      <td className="py-2 px-2 text-center font-mono font-semibold text-slate-700 dark:text-slate-300 border-r border-slate-200 dark:border-slate-700 tabular-nums">
                         {item.total}
                       </td>
-                      <td className="py-2 px-3 text-center font-mono tabular-nums">
+                      <td className="py-2 px-2 text-center font-mono tabular-nums">
                         <span
-                          className={`inline-block px-2 py-0.5 rounded font-bold ${
+                          className={`inline-block px-2 py-0.5 rounded font-bold text-[11px] ${
                             isWarning
                               ? 'bg-rose-100 dark:bg-rose-950/80 text-rose-800 dark:text-rose-300 font-extrabold border border-rose-300 dark:border-rose-800'
                               : 'bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-200 border border-slate-200 dark:border-slate-700'
                           }`}
                         >
-                          {item.percentage}%
+                          {item.total > 0 ? `${item.percentage}%` : '-'}
                         </span>
                       </td>
                     </tr>
@@ -415,18 +524,116 @@ export const AttendanceRecapView: React.FC<AttendanceRecapViewProps> = ({
                 })
               ) : (
                 <tr>
-                  <td colSpan={9} className="py-8 text-center text-slate-400 dark:text-slate-500">
+                  <td colSpan={9 + Math.max(1, uniqueDates.length)} className="py-8 text-center text-slate-400 dark:text-slate-500">
                     Tidak ada data murid pada kelas ini.
                   </td>
                 </tr>
               )}
             </tbody>
+            {studentStats.length > 0 && (
+              <tfoot className="bg-slate-100/90 dark:bg-slate-800/90 border-t-2 border-slate-300 dark:border-slate-600 font-bold text-[11px]">
+                <tr>
+                  <td
+                    colSpan={2}
+                    className="sticky left-0 z-10 bg-slate-100 dark:bg-slate-800 py-2.5 px-3 text-right uppercase tracking-wider text-slate-700 dark:text-slate-200 border-r border-slate-300 dark:border-slate-600 shadow-[3px_0_6px_-2px_rgba(0,0,0,0.08)]"
+                  >
+                    Jumlah Semua ({studentStats.length} Murid)
+                  </td>
+                  {uniqueDates.length > 0 ? (
+                    uniqueDates.map((d) => {
+                      const info = classTotals.perDateTotals[d];
+                      return (
+                        <td
+                          key={d}
+                          title={`${d}: ${info?.detail || '-'}`}
+                          className="py-2 px-1 text-center font-mono text-[10px] text-slate-700 dark:text-slate-200 border-r border-slate-200 dark:border-slate-700 tabular-nums"
+                        >
+                          {info ? `${info.present}/${info.marked}` : '-'}
+                        </td>
+                      );
+                    })
+                  ) : (
+                    <td className="py-2 px-2 text-center border-r border-slate-200 dark:border-slate-700">-</td>
+                  )}
+                  <td className="py-2 px-2 text-center font-mono text-emerald-700 dark:text-emerald-300 border-r border-slate-200 dark:border-slate-700 tabular-nums">
+                    {classTotals.sumH}
+                  </td>
+                  <td className="py-2 px-2 text-center font-mono text-blue-700 dark:text-blue-300 border-r border-slate-200 dark:border-slate-700 tabular-nums">
+                    {classTotals.sumS}
+                  </td>
+                  <td className="py-2 px-2 text-center font-mono text-amber-700 dark:text-amber-300 border-r border-slate-200 dark:border-slate-700 tabular-nums">
+                    {classTotals.sumI}
+                  </td>
+                  <td className="py-2 px-2 text-center font-mono text-rose-700 dark:text-rose-300 border-r border-slate-200 dark:border-slate-700 tabular-nums">
+                    {classTotals.sumA}
+                  </td>
+                  <td className="py-2 px-2 text-center font-mono text-purple-700 dark:text-purple-300 border-r border-slate-200 dark:border-slate-700 tabular-nums">
+                    {classTotals.sumT}
+                  </td>
+                  <td className="py-2 px-2 text-center font-mono text-slate-800 dark:text-slate-100 border-r border-slate-200 dark:border-slate-700 tabular-nums">
+                    {classTotals.sumTotal}
+                  </td>
+                  <td className="py-2 px-2 text-center font-mono text-blue-700 dark:text-blue-300 tabular-nums">
+                    {classTotals.avgRate}%
+                  </td>
+                </tr>
+              </tfoot>
+            )}
           </table>
         </div>
 
+        <div className="text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-x-4 gap-y-1">
+          <span>
+            <strong>Keterangan Per Tanggal:</strong> H = Hadir · S = Sakit · I = Izin · A = Alpa · T = Terlambat
+          </span>
+          <span>
+            <strong>Rumus Nilai Kehadiran:</strong> [(H×1,00) + (S×0,90) + (I×0,80) + (A×0,00)] / Total Pertemuan × 100
+          </span>
+        </div>
+
+        {/* Counter Summary Strip (Paling Bawah di Atas TTD Guru dan Kepsek) */}
+        <div className="grid grid-cols-3 sm:grid-cols-6 gap-2.5 text-center text-xs pt-2">
+          <div className="p-2.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/60">
+            <span className="text-lg font-bold text-emerald-950 dark:text-emerald-200 font-mono tabular-nums block">
+              {classTotals.sumH}
+            </span>
+            <span className="font-semibold text-emerald-700 dark:text-emerald-400 text-[11px]">Hadir (H)</span>
+          </div>
+          <div className="p-2.5 rounded-lg bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800/60">
+            <span className="text-lg font-bold text-blue-950 dark:text-blue-200 font-mono tabular-nums block">
+              {classTotals.sumS}
+            </span>
+            <span className="font-semibold text-blue-700 dark:text-blue-400 text-[11px]">Sakit (S)</span>
+          </div>
+          <div className="p-2.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60">
+            <span className="text-lg font-bold text-amber-950 dark:text-amber-200 font-mono tabular-nums block">
+              {classTotals.sumI}
+            </span>
+            <span className="font-semibold text-amber-700 dark:text-amber-400 text-[11px]">Izin (I)</span>
+          </div>
+          <div className="p-2.5 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/60">
+            <span className="text-lg font-bold text-rose-950 dark:text-rose-200 font-mono tabular-nums block">
+              {classTotals.sumA}
+            </span>
+            <span className="font-semibold text-rose-700 dark:text-rose-400 text-[11px]">Alpa (A)</span>
+          </div>
+          <div className="p-2.5 rounded-lg bg-purple-50 dark:bg-purple-950/40 border border-purple-200 dark:border-purple-800/60">
+            <span className="text-lg font-bold text-purple-950 dark:text-purple-200 font-mono tabular-nums block">
+              {classTotals.sumT}
+            </span>
+            <span className="font-semibold text-purple-700 dark:text-purple-400 text-[11px]">Terlambat (T)</span>
+          </div>
+          <div className="p-2.5 rounded-lg bg-slate-900 dark:bg-slate-800 text-white border border-slate-800 dark:border-slate-700">
+            <span className="text-lg font-bold text-white font-mono tabular-nums block">
+              {classTotals.avgRate}%
+            </span>
+            <span className="font-medium text-slate-300 text-[11px]">Rata-rata Hadir</span>
+          </div>
+        </div>
+
         {/* Printable Teacher Signature Area */}
-        <div className="pt-8 border-t border-slate-200 dark:border-slate-800 flex justify-between text-xs text-slate-800 dark:text-slate-200">
-          <div>
+        <div className="pt-8 border-t border-slate-200 dark:border-slate-800 flex justify-between gap-6 text-xs text-slate-800 dark:text-slate-200">
+          <div className="text-left min-w-[200px]">
             <p className="text-slate-500 dark:text-slate-400">Mengetahui,</p>
             <p className="font-semibold text-slate-800 dark:text-slate-200">Kepala Sekolah</p>
             <div className="h-16" />
@@ -438,8 +645,8 @@ export const AttendanceRecapView: React.FC<AttendanceRecapViewProps> = ({
             </p>
           </div>
 
-          <div className="text-right">
-            <p className="text-slate-500 dark:text-slate-400">Makassar, {todayStr}</p>
+          <div className="text-left min-w-[220px]">
+            <p className="text-slate-500 dark:text-slate-400">Tejakula, {formattedToday}</p>
             <p className="font-semibold text-slate-800 dark:text-slate-200">Guru Pengajar / Wali Kelas</p>
             <div className="h-16" />
             <p className="font-bold underline uppercase text-slate-900 dark:text-white">{settings.teacherName || 'Guru Pengajar'}</p>

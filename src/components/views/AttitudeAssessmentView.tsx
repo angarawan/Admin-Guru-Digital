@@ -24,6 +24,7 @@ interface AttitudeAssessmentViewProps {
   onSaveAssessmentBatch: (records: AttitudeAssessment[]) => Promise<void>;
   onDeleteAssessment: (id: string) => Promise<void>;
   onBatchDeleteAssessments?: (ids: string[]) => Promise<void>;
+  onNavigateToDashboard?: () => void;
 }
 
 export const AttitudeAssessmentView: React.FC<AttitudeAssessmentViewProps> = ({
@@ -34,6 +35,7 @@ export const AttitudeAssessmentView: React.FC<AttitudeAssessmentViewProps> = ({
   onSaveAssessmentBatch,
   onDeleteAssessment,
   onBatchDeleteAssessments,
+  onNavigateToDashboard,
 }) => {
   const todayStr = new Date().toISOString().split('T')[0];
 
@@ -233,7 +235,12 @@ export const AttitudeAssessmentView: React.FC<AttitudeAssessmentViewProps> = ({
       });
 
       await onSaveAssessmentBatch(recordsToSave);
-      setSaveSuccessMsg(`Observasi penilaian sikap tanggal ${observationDate} berhasil disimpan!`);
+      setSaveSuccessMsg(`Observasi penilaian sikap tanggal ${observationDate} berhasil disimpan! Mengalihkan ke menu dashboard...`);
+      if (onNavigateToDashboard) {
+        setTimeout(() => {
+          onNavigateToDashboard();
+        }, 1200);
+      }
     } catch (e: any) {
       alert('Gagal menyimpan nilai sikap: ' + e.message);
     } finally {

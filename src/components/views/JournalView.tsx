@@ -15,6 +15,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { TeachingJournal, ClassItem, PeriodTime, AppSettings } from '../../types';
+import { getMaterialsForSemester } from '../../constants/materials';
 import { Modal } from '../ui/Modal';
 
 interface JournalViewProps {
@@ -73,68 +74,103 @@ interface SportActivityPreset {
 }
 
 const SPORT_ACTIVITY_PRESETS: Record<string, SportActivityPreset> = {
-  'Sepak Bola / Futsal': {
-    category: 'Sepak Bola / Futsal',
-    topicName: 'Permainan Bola Besar (Sepak Bola / Futsal: Passing, Dribbling, & Taktik)',
+  'Permainan Sepak Bola': {
+    category: 'Permainan Sepak Bola',
+    topicName: 'Permainan Sepak Bola',
     pemanasan: 'Jogging 2 putaran lapangan, peregangan dinamis sendi panggul dan lutut, dilanjutkan game rondo (kucing-kucingan bola) 1 sentuhan.',
-    inti: 'Demonstrasi teknik passing dan stopping kaki bagian dalam/luar, drill operan berpasangan jarak 5-10m, latihan dribbling slalom cone, dan simulasi pertandingan 5 vs 5 modifikasi.',
+    inti: 'Demonstrasi teknik passing dan stopping kaki bagian dalam/luar, drill operan berpasangan jarak 5-10m, latihan dribbling slalom cone, dan simulasi pertandingan modifikasi.',
     pendinginan: 'Pelemasan statis otot hamstring dan betis berpasangan, latihan pernapasan dalam diafragma, refleksi evaluasi strategi permainan, dan doa penutup.',
   },
-  'Bola Voli': {
-    category: 'Bola Voli',
-    topicName: 'Permainan Bola Besar (Bola Voli: Passing Bawah, Passing Atas, & Servis)',
-    pemanasan: 'Pemanasan dinamis bahu, lengan, dan pergelangan tangan, lempar tangkap bola voli melintasi net, dan peregangan statis terfokus.',
-    inti: 'Latihan passing bawah dan atas berpasangan melintasi net, drill servis bawah/atas terarah ke sasaran lapangan lawan, dan mini game 3 vs 3 pola tiga sentuhan.',
-    pendinginan: 'Peregangan otot punggung dan bahu, evaluasi ketepatan perkenaan bola, apresiasi kerjasama dan sportivitas regu, serta doa penutup.',
-  },
-  'Bola Basket': {
-    category: 'Bola Basket',
-    topicName: 'Permainan Bola Besar (Bola Basket: Chest Pass, Dribble, & Lay-up Shoot)',
+  'Permainan Bola Basket': {
+    category: 'Permainan Bola Basket',
+    topicName: 'Permainan Bola Basket',
     pemanasan: 'Dribbling dinamis keliling lapangan dengan aba-aba peluit, pemanasan statis pergelangan tangan dan engkel, serta mini tag game.',
     inti: 'Drill passing (chest pass, bounce pass, overhead pass) berpasangan, latihan dribbling zig-zag rintangan cone, praktik lay-up shoot langkah 1-2, dan simulasi game 3 on 3.',
     pendinginan: 'Pelemasan otot lengan dan tungkai, refleksi konsistensi akurasi shooting, apresiasi kepemimpinan kapten tim, dan doa penutup.',
   },
-  'Bulu Tangkis': {
-    category: 'Bulu Tangkis',
-    topicName: 'Permainan Bola Kecil (Bulu Tangkis: Forehand/Backhand, Servis, & Pukulan Lob)',
+  'Permainan Bola Voli': {
+    category: 'Permainan Bola Voli',
+    topicName: 'Permainan Bola Voli',
+    pemanasan: 'Pemanasan dinamis bahu, lengan, dan pergelangan tangan, lempar tangkap bola voli melintasi net, dan peregangan statis terfokus.',
+    inti: 'Latihan passing bawah dan atas berpasangan melintasi net, drill servis bawah/atas terarah ke sasaran lapangan lawan, dan mini game 3 vs 3 pola tiga sentuhan.',
+    pendinginan: 'Peregangan otot punggung dan bahu, evaluasi ketepatan perkenaan bola, apresiasi kerjasama dan sportivitas regu, serta doa penutup.',
+  },
+  'Permainan Bulutangkis': {
+    category: 'Permainan Bulutangkis',
+    topicName: 'Permainan Bulutangkis',
     pemanasan: 'Latihan langkah kaki footwork cepat (shadow badminton 6 titik), peregangan dinamis lengan pemukul, serta reli ringan pemanasan net.',
     inti: 'Latihan variasi pegangan raket (forehand & backhand grip), teknik servis pendek/panjang, pukulan lob lambung tinggi dan drop shot, dilanjutkan simulasi reli poin tunggal.',
     pendinginan: 'Pelemasan pergelangan bahu dan kaki, review taktik pengembalian shuttlecock, penguatan etika bertanding, dan doa bersama.',
   },
-  'Atletik (Lari & Lompat)': {
-    category: 'Atletik (Lari & Lompat)',
-    topicName: 'Atletik (Lari Cepat Sprint 100m, Start Jongkok, & Lompat Jauh)',
-    pemanasan: 'Jogging santai mengitari lintasan, ABC running drills (high knees, butt kicks, ankling, bounding), dan peregangan dinamis otot paha/tungkai.',
-    inti: 'Praktik teknik start jongkok aba-aba "bersedia, siap, ya", fase transisi akselerasi lari cepat sprint 60/100m, posisi badan condong, dan teknik masuk garis finis.',
-    pendinginan: 'Jalan santai mengitari lintasan sambil menarik nafas teratur, peregangan relaksasi otot tungkai, evaluasi catatan waktu, dan doa penutup.',
+  'Atletik - Lari Jarak Pendek': {
+    category: 'Atletik - Lari Jarak Pendek',
+    topicName: 'Atletik - Lari Jarak Pendek',
+    pemanasan: 'Jogging santai mengitari lintasan, ABC running drills (high knees, butt kicks, ankling), dan peregangan dinamis otot tungkai.',
+    inti: 'Praktik teknik start jongkok aba-aba "bersedia, siap, ya", fase akselerasi lari cepat sprint 60-100m, posisi badan condong, dan teknik memasuki garis finis.',
+    pendinginan: 'Jalan santai mengitari lintasan sambil mengatur napas, peregangan relaksasi otot tungkai, evaluasi catatan waktu, dan doa penutup.',
+  },
+  'Atletik - Lari Estafet': {
+    category: 'Atletik - Lari Estafet',
+    topicName: 'Atletik - Lari Estafet',
+    pemanasan: 'Jogging beregu, latihan koordinasi ayunan lengan dan kecepatan reaksi sprint 20m, serta peregangan sendi bahu dan pinggang.',
+    inti: 'Latihan teknik pemberian dan penerimaan tongkat estafet (visual & non-visual) di daerah pergantian (wissel zone) dengan simulasi lomba estafet 4x100m modifikasi.',
+    pendinginan: 'Jalan santai dan pelemasan otot tungkai berpasangan, evaluasi keserasian kecepatan pelari, penguatan kekompakan tim, dan doa penutup.',
+  },
+  'Atletik - Lompat Jauh': {
+    category: 'Atletik - Lompat Jauh',
+    topicName: 'Atletik - Lompat Jauh',
+    pemanasan: 'Lari pendek berirama, skipping, bounding lompatan bertahap di tempat, dan peregangan dinamis pergelangan kaki serta lutut.',
+    inti: 'Latihan check-mark awalan lari, teknik tolakan kuat satu kaki di papan tumpu, sikap melayang di udara (gaya jongkok/berjalan), dan pendaratan dua kaki di bak pasir.',
+    pendinginan: 'Pelemasan otot paha dan betis, evaluasi ketepatan tumpuan tanpa melebihi papan tolakan, merapikan bak pasir, dan doa penutup.',
+  },
+  'Bela Diri - Pencak Silat': {
+    category: 'Bela Diri - Pencak Silat',
+    topicName: 'Bela Diri - Pencak Silat',
+    pemanasan: 'Pemanasan sendi tungkai, kelenturan panggul, peregangan dinamis ekstremitas, dan latihan pernapasan dasar jurus pencak silat.',
+    inti: 'Latihan sikap pasang, variasi kuda-kuda (depan, tengah, samping), teknik pukulan lurus, tendangan, dan tangkisan atas/bawah secara berpasangan terkontrol.',
+    pendinginan: 'Latihan pernapasan penenang (recovery breathing), sikap penghormatan pesilat, penanaman nilai budi pekerti serta disiplin, dan doa penutup.',
   },
   'Kebugaran Jasmani': {
     category: 'Kebugaran Jasmani',
-    topicName: 'Aktivitas Kebugaran Jasmani (Kekuatan, Daya Tahan, & Kelincahan)',
+    topicName: 'Kebugaran Jasmani',
     pemanasan: 'Pemanasan dinamis kalistenik (jumping jacks, arm circles, lunges) untuk meningkatkan detak jantung ke zona latihan (training zone).',
-    inti: 'Sirkuit training 4 pos (Pos 1: Push-up kekuatan otot lengan, Pos 2: Sit-up daya tahan otot perut, Pos 3: Shuttle run kelincahan gerak, Pos 4: Naik-turun bangku daya tahan kardiorespirasi).',
-    pendinginan: 'Peregangan statis seluruh tubuh (full body stretch), pengukuran denyut nadi pemulihan (recovery heart rate), evaluasi indeks kebugaran, dan doa penutup.',
+    inti: 'Sirkuit training 4 pos (Pos 1: Push-up kekuatan lengan, Pos 2: Sit-up daya tahan perut, Pos 3: Shuttle run kelincahan, Pos 4: Naik-turun bangku daya tahan kardiorespirasi).',
+    pendinginan: 'Peregangan statis seluruh tubuh (full body stretch), pengukuran denyut nadi pemulihan, evaluasi indeks kebugaran, dan doa penutup.',
   },
-  'Senam Lantai': {
-    category: 'Senam Lantai',
-    topicName: 'Senam Lantai (Guling Depan, Guling Belakang, & Keseimbangan Lilin)',
+  'Senam Irama': {
+    category: 'Senam Irama',
+    topicName: 'Senam Irama',
+    pemanasan: 'Gerak jalan di tempat mengikuti tempo ketukan musik, peregangan leher, bahu, dan pinggang secara ritmis 2x8 hitungan.',
+    inti: 'Latihan variasi langkah dasar senam irama (marching, single step, double step, grapevine) yang dikombinasikan dengan ayunan lengan sesuai irama musik secara berkelompok.',
+    pendinginan: 'Gerak pendinginan ritmis lambat, latihan pernapasan relaksasi, apresiasi kekompakan irama tiap kelompok, dan doa penutup.',
+  },
+  'Senam Ketangkasan': {
+    category: 'Senam Ketangkasan',
+    topicName: 'Senam Ketangkasan',
     pemanasan: 'Peregangan terfokus kelenturan sendi leher, pergelangan tangan, panggul, dan pinggang untuk keselamatan gerak senam di matras.',
-    inti: 'Praktik bertahap gerak guling depan (forward roll) dan guling belakang (backward roll) di atas matras dengan instruksi keselamatan guru, serta variasi sikap lilin.',
-    pendinginan: 'Pelemasan otot leher dan tulang belakang (child pose & cat-cow stretch), refleksi keberanian siswa dan evaluasi posisi mendarat, serta doa bersama.',
+    inti: 'Praktik bertahap gerak guling depan, guling belakang, lompat kangkang/ketangkasan di atas matras dengan bimbingan keselamatan guru serta sikap keseimbangan.',
+    pendinginan: 'Pelemasan otot leher dan tulang belakang, refleksi keberanian siswa dan evaluasi posisi mendarat aman, serta doa bersama.',
   },
-  'Bela Diri (Pencak Silat)': {
-    category: 'Bela Diri (Pencak Silat)',
-    topicName: 'Bela Diri Pencak Silat (Kuda-kuda, Pola Langkah, Pukulan, & Tangkisan)',
-    pemanasan: 'Pemanasan sendi tungkai, kelenturan panggul, peregangan dinamis ekstremitas, dan latihan pernapasan dasar jurus pencak silat.',
-    inti: 'Latihan sikap pasang, variasi kuda-kuda (depan, tengah, samping), teknik pukulan lurus dan tebak, teknik tangkisan atas/bawah secara berpasangan terkontrol, dan peragaan jurus tunggal.',
-    pendinginan: 'Latihan pernapasan penenang (recovery breathing), sikap penghormatan pesilat, penanaman nilai budi pekerti serta disiplin, dan doa penutup.',
+  'Kesehatan - HIV/AIDS': {
+    category: 'Kesehatan - HIV/AIDS',
+    topicName: 'Kesehatan - HIV/AIDS',
+    pemanasan: 'Apersepsi interaktif dan kuis singkat pemahaman awal mengenai gaya hidup sehat remaja serta pencegahan penyakit menular.',
+    inti: 'Diskusi kelompok & kajian materi mengenai bahaya HIV/AIDS, cara penularan yang tepat (serta mitos yang keliru), dampak sosial-kesehatan, dan strategi pencegahan melalui pergaulan sehat.',
+    pendinginan: 'Presentasi kesimpulan hasil diskusi tiap kelompok, penguatan karakter menjaga kesehatan diri dan anti-stigma, serta doa penutup.',
   },
-  'Permainan Tradisional & Kebugaran': {
-    category: 'Permainan Tradisional & Kebugaran',
-    topicName: 'Aktivitas Kebugaran melalui Permainan Tradisional Modifikasi (Kasti / Bentengan)',
-    pemanasan: 'Pemanasan dinamis seluruh tubuh dengan permainan reaksi cepat visual dan auditori di lapangan terbuka.',
-    inti: 'Praktik permainan tradisional modifikasi (bentengan / gobak sodor / kasti) yang melatih kelincahan, kecepatan lari, strategi regu, dan gotong royong.',
-    pendinginan: 'Pelemasan otot tungkai dan lengan melingkar santai di tempat teduh, evaluasi kerjasama dan sportivitas permainan, serta doa penutup.',
+  'Kesehatan - NAPZA': {
+    category: 'Kesehatan - NAPZA',
+    topicName: 'Kesehatan - NAPZA',
+    pemanasan: 'Ice breaking fokus dan apersepsi kasus dampak penyalahgunaan zat adiktif terhadap prestasi olahraga dan masa depan remaja.',
+    inti: 'Pemaparan dan studi kasus kelompok mengenai jenis-jenis NAPZA, dampak fisik, psikis, dan hukum penyalahgunaan NAPZA, serta praktik keterampilan menolak ajakan negatif (assertiveness).',
+    pendinginan: 'Penyusunan komitmen deklarasi pelajar anti-NAPZA, refleksi diri, penguatan hidup bugar dan produktif, dan doa penutup.',
+  },
+  'Kesehatan': {
+    category: 'Kesehatan',
+    topicName: 'Kesehatan',
+    pemanasan: 'Senam peregangan ringan di tempat dan tanya jawab kebiasaan pola hidup bersih serta sehat (PHBS) sehari-hari.',
+    inti: 'Pembelajaran pola hidup sehat meliputi gizi seimbang, istirahat cukup, kebersihan pribadi/lingkungan, aktivitas fisik rutin, dan pertolongan pertama cedera ringan.',
+    pendinginan: 'Review rencana aksi pola hidup sehat mingguan masing-masing murid, refleksi pembelajaran, dan doa penutup.',
   },
 };
 
@@ -176,9 +212,13 @@ export const JournalView: React.FC<JournalViewProps> = ({
   const todayStr = new Date().toISOString().split('T')[0];
   const dayNames = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
 
+  const semesterMaterials = getMaterialsForSemester(settings.semester);
+
   // Multi-Class selection state in form
   const [selectedFormClassIds, setSelectedFormClassIds] = useState<string[]>([]);
-  const [selectedSportCategory, setSelectedSportCategory] = useState<string>('Sepak Bola / Futsal');
+  const [selectedSportCategory, setSelectedSportCategory] = useState<string>(
+    semesterMaterials[0] || 'Permainan Sepak Bola'
+  );
 
   // Keep selectedClassFilter synchronized
   useEffect(() => {
@@ -194,7 +234,7 @@ export const JournalView: React.FC<JournalViewProps> = ({
     subject: settings.subject || 'PJOK',
     periodStart: 1,
     periodEnd: 3,
-    topic: '',
+    topic: semesterMaterials[0] || '',
     activities: '',
     method: 'Praktik & Demonstrasi Lapangan',
     results: '',
@@ -213,7 +253,7 @@ export const JournalView: React.FC<JournalViewProps> = ({
     setFormData((prev) => ({
       ...prev,
       activities: formatted,
-      topic: prev.topic && prev.topic.trim() ? prev.topic : `1. ${preset.topicName}`,
+      topic: prev.topic && prev.topic.trim() ? prev.topic : preset.topicName,
     }));
   };
 
@@ -242,6 +282,8 @@ export const JournalView: React.FC<JournalViewProps> = ({
   const openAddModal = () => {
     setEditingJournal(null);
     setSelectedFormClassIds(classes[0] ? [classes[0].id] : []);
+    const defaultMat = semesterMaterials[0] || 'Permainan Sepak Bola';
+    setSelectedSportCategory(defaultMat);
     setFormData({
       date: todayStr,
       day: dayNames[new Date().getDay()],
@@ -249,7 +291,7 @@ export const JournalView: React.FC<JournalViewProps> = ({
       subject: settings.subject || 'PJOK',
       periodStart: 1,
       periodEnd: 2,
-      topic: '',
+      topic: defaultMat,
       activities: '',
       method: 'Praktik & Demonstrasi Lapangan',
       results: '',
@@ -885,11 +927,38 @@ export const JournalView: React.FC<JournalViewProps> = ({
             </div>
           </div>
 
-          {/* Materi Pembelajaran with Auto-Numbering on Enter */}
-          <div>
+          {/* Materi Pembelajaran synced with Semester + Editable */}
+          <div className="space-y-2">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                Pilih Materi PJOK (Semester {settings.semester}) *
+              </label>
+              <select
+                value={semesterMaterials.includes(formData.topic || '') ? formData.topic : ''}
+                onChange={(e) => {
+                  const chosen = e.target.value;
+                  if (!chosen) return;
+                  setFormData((prev) => ({ ...prev, topic: chosen }));
+                  if (SPORT_ACTIVITY_PRESETS[chosen]) {
+                    setSelectedSportCategory(chosen);
+                  }
+                }}
+                className="w-full text-xs px-3 py-2 border border-blue-200 dark:border-blue-900/60 rounded-lg bg-blue-50/50 dark:bg-blue-950/30 text-slate-900 dark:text-white font-semibold focus:ring-2 focus:ring-blue-500"
+              >
+                <option value="" disabled>
+                  -- Pilih Materi Semester {settings.semester} --
+                </option>
+                {semesterMaterials.map((mat) => (
+                  <option key={mat} value={mat}>
+                    {mat}
+                  </option>
+                ))}
+              </select>
+            </div>
+
             <div className="flex items-center justify-between mb-1">
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                Materi Pembelajaran (Penomoran Otomatis Saat Enter) *
+                Detail / Penomoran Materi Pembelajaran *
               </label>
               <button
                 type="button"
@@ -909,16 +978,13 @@ export const JournalView: React.FC<JournalViewProps> = ({
             </div>
             <textarea
               required
-              rows={3}
+              rows={2}
               value={formData.topic || ''}
               onKeyDown={handleTopicKeyDown}
               onChange={(e) => setFormData({ ...formData, topic: e.target.value })}
-              placeholder="Ketik materi di sini. Contoh:&#10;1. Permainan Bola Besar (Sepak Bola: Passing dan Dribbling)&#10;2. Latihan Kelincahan dan Daya Tahan Jasmani&#10;(Tekan Enter otomatis membuat nomor berikutnya...)"
+              placeholder="Pilih materi di atas atau ketik detail materi di sini..."
               className="w-full text-xs p-2.5 border border-slate-300 dark:border-slate-700 rounded-lg focus:ring-2 focus:ring-blue-500 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-medium dark:placeholder-slate-500 leading-relaxed"
             />
-            <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-1">
-              Tips: Ketika baris diawali nomor (misal 1.), menekan <kbd className="px-1 py-0.5 bg-slate-200 dark:bg-slate-700 rounded text-[9px] font-mono">Enter</kbd> otomatis menyisipkan nomor berikutnya (2., 3., dst).
-            </p>
           </div>
 
           {/* Metode & Tautan Google Drive */}
@@ -965,16 +1031,16 @@ export const JournalView: React.FC<JournalViewProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 p-2.5 bg-white dark:bg-slate-800 rounded-lg border border-blue-100 dark:border-blue-900/40">
               <div className="sm:col-span-2">
                 <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1">
-                  1. Pilih Topik Materi PJOK:
+                  1. Pilih Topik Materi PJOK (Semester {settings.semester}):
                 </label>
                 <select
-                  value={selectedSportCategory}
+                  value={semesterMaterials.includes(selectedSportCategory) ? selectedSportCategory : semesterMaterials[0]}
                   onChange={(e) => setSelectedSportCategory(e.target.value)}
                   className="w-full text-xs px-2.5 py-1.5 border border-slate-300 dark:border-slate-700 rounded-lg bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-white font-semibold focus:ring-2 focus:ring-blue-500"
                 >
-                  {Object.keys(SPORT_ACTIVITY_PRESETS).map((key) => (
+                  {semesterMaterials.map((key) => (
                     <option key={key} value={key}>
-                      ⚽ {key}
+                      {key}
                     </option>
                   ))}
                 </select>

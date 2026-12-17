@@ -75,6 +75,7 @@ import { ScheduleView } from './components/views/ScheduleView';
 import { AttendanceView } from './components/views/AttendanceView';
 import { JournalView } from './components/views/JournalView';
 import { KnowledgeAssessmentView } from './components/views/KnowledgeAssessmentView';
+import { StsSasAssessmentView } from './components/views/StsSasAssessmentView';
 import { SkillAssessmentView } from './components/views/SkillAssessmentView';
 import { AttitudeAssessmentView } from './components/views/AttitudeAssessmentView';
 import { MentoringJournalView } from './components/views/MentoringJournalView';
@@ -446,6 +447,7 @@ export default function App() {
               existingAttendance={attendance}
               onSaveAttendanceBatch={handleSaveAttendanceBatch}
               onDeleteAttendanceBatch={handleDeleteAttendanceBatch}
+              onNavigateToDashboard={() => setCurrentMenu('dashboard')}
             />
           )}
 
@@ -458,6 +460,7 @@ export default function App() {
               onSaveJournal={handleSaveJournal}
               onDeleteJournal={handleDeleteJournal}
               onBatchDeleteJournals={handleBatchDeleteJournals}
+              onNavigateToDashboard={() => setCurrentMenu('dashboard')}
             />
           )}
 
@@ -470,6 +473,20 @@ export default function App() {
               onSaveAssessmentBatch={handleSaveKnowledgeBatch}
               onDeleteAssessment={handleDeleteKnowledge}
               onBatchDeleteAssessments={handleBatchDeleteKnowledge}
+              onNavigateToDashboard={() => setCurrentMenu('dashboard')}
+            />
+          )}
+
+          {currentMenu === 'nilai_sts_sas' && (
+            <StsSasAssessmentView
+              students={students}
+              classes={classes}
+              settings={settings}
+              existingAssessments={knowledgeAssessments}
+              onSaveAssessmentBatch={handleSaveKnowledgeBatch}
+              onDeleteAssessment={handleDeleteKnowledge}
+              onBatchDeleteAssessments={handleBatchDeleteKnowledge}
+              onNavigateToDashboard={() => setCurrentMenu('dashboard')}
             />
           )}
 
@@ -483,6 +500,7 @@ export default function App() {
               onSaveAssessmentBatch={handleSaveSkillBatch}
               onDeleteAssessment={handleDeleteSkill}
               onBatchDeleteAssessments={handleBatchDeleteSkills}
+              onNavigateToDashboard={() => setCurrentMenu('dashboard')}
             />
           )}
 
@@ -495,6 +513,7 @@ export default function App() {
               onSaveAssessmentBatch={handleSaveAttitudeBatch}
               onDeleteAssessment={handleDeleteAttitude}
               onBatchDeleteAssessments={handleBatchDeleteAttitude}
+              onNavigateToDashboard={() => setCurrentMenu('dashboard')}
             />
           )}
 
@@ -511,6 +530,7 @@ export default function App() {
                 resetMentoringJournals();
                 setMentoringJournals(getMentoringJournals());
               }}
+              onNavigateToDashboard={() => setCurrentMenu('dashboard')}
             />
           )}
 
@@ -523,6 +543,7 @@ export default function App() {
               onSaveReflection={handleSaveReflection}
               onDeleteReflection={handleDeleteReflection}
               onBatchDeleteReflections={handleBatchDeleteReflections}
+              onNavigateToDashboard={() => setCurrentMenu('dashboard')}
             />
           )}
 
@@ -550,7 +571,12 @@ export default function App() {
               knowledgeAssessments={knowledgeAssessments}
               skillAssessments={skillAssessments}
               attitudeAssessments={attitudeAssessments}
+              attendance={attendance}
               settings={settings}
+              onSaveKnowledgeBatch={handleSaveKnowledgeBatch}
+              onBatchDeleteKnowledge={handleBatchDeleteKnowledge}
+              onSaveSkillBatch={handleSaveSkillBatch}
+              onBatchDeleteSkills={handleBatchDeleteSkills}
             />
           )}
 

@@ -32,6 +32,7 @@ import {
   AppSettings,
 } from '../../types';
 import { normalizeClassKey } from '../../services/storage';
+import { getMaterialsForSemester, TP_OPTIONS } from '../../constants/materials';
 
 interface SkillAssessmentViewProps {
   students: Student[];
@@ -77,13 +78,24 @@ export const SkillAssessmentView: React.FC<SkillAssessmentViewProps> = ({
   ];
 
   const todayStr = new Date().toISOString().split('T')[0];
+  const semesterMaterials = useMemo(
+    () => getMaterialsForSemester(settings.semester),
+    [settings.semester]
+  );
 
   // Parameters
   const [selectedClassId, setSelectedClassId] = useState<string>(classes[0]?.id || '');
   const [subject, setSubject] = useState<string>(settings.subject || 'PJOK');
-  const [topic, setTopic] = useState<string>('Keterampilan Dribble & Passing');
+  const [selectedTp, setSelectedTp] = useState<number>(1);
+  const [topic, setTopic] = useState<string>(semesterMaterials[0] || 'Permainan Sepak Bola');
   const [practiceType, setPracticeType] = useState<string>(practiceTypes[0]);
   const [assessmentDate, setAssessmentDate] = useState<string>(todayStr);
+
+  // Global Min & Max score parameter (default 80 - 88)
+  const [paramMinScore, setParamMinScore] = useState<number>(80);
+  const [paramMaxScore, setParamMaxScore] = useState<number>(88);
+  const [paramMinText, setParamMinText] = useState<string>('80');
+  const [paramMaxText, setParamMaxText] = useState<string>('88');
 
   // Keep selectedClassId synchronized when classes prop changes or if current id is not in classes
   useEffect(() => {
@@ -97,6 +109,13 @@ export const SkillAssessmentView: React.FC<SkillAssessmentViewProps> = ({
       setSubject(settings.subject);
     }
   }, [settings.subject]);
+
+  // Keep topic synchronized when semester changes in Pengaturan
+  useEffect(() => {
+    if (semesterMaterials.length > 0 && !semesterMaterials.includes(topic)) {
+      setTopic(semesterMaterials[0]);
+    }
+  }, [settings.semester, semesterMaterials]);
 
   // Selected student IDs for evaluation (multi-select)
   const [selectedStudentIds, setSelectedStudentIds] = useState<string[]>([]);
@@ -122,13 +141,47 @@ export const SkillAssessmentView: React.FC<SkillAssessmentViewProps> = ({
   // View Layout Mode: 'by-indicator' (default per request) | 'by-student' | 'table'
   const [viewMode, setViewMode] = useState<'by-indicator' | 'by-student' | 'table'>('by-indicator');
 
-  // Indicators list (score 1-4, weight)
-  const [indicators, setIndicators] = useState<Array<{ name: string; weight: number }>>([
-    { name: 'Teknik Gerakan Awal / Sikap Tubuh', weight: 1 },
-    { name: 'Pelaksanaan Gerak / Akurasi', weight: 1 },
-    { name: 'Konsistensi & Kelancaran Gerak', weight: 1 },
-    { name: 'Sikap Akhir & Keseimbangan', weight: 1 },
+  // Indicators list with minScore & maxScore
+  const [indicators, setIndicators] = useState<
+    Array<{ name: string; weight: number; minScore: number; maxScore: number }>
+  >([
+    { name: 'Teknik Gerakan Awal / Sikap Tubuh', weight: 1, minScore: 80, maxScore: 88 },
+    { name: 'Pelaksanaan Gerak / Akurasi', weight: 1, minScore: 80, maxScore: 88 },
+    { name: 'Konsistensi & Kelancaran Gerak', weight: 1, minScore: 80, maxScore: 88 },
+    { name: 'Sikap Akhir & Keseimbangan', weight: 1, minScore: 80, maxScore: 88 },
   ]);
+
+  // Helper to get safe numeric score array [min..max] for any indicator
+  const getIndicatorRange = (ind: { minScore: number; maxScore: number }): number[] => {
+    const min = Math.max(0, Math.min(100, Math.floor(Number.isFinite(ind.minScore) ? ind.minScore : paramMinScore)));
+    const max = Math.max(min, Math.min(100, Math.floor(Number.isFinite(ind.maxScore) ? ind.maxScore : paramMaxScore)));
+    const count = Math.min(101, max - min + 1);
+    return Array.from({ length: count }, (_, i) => min + i);
+  };
+
+  // Helper to get safe midpoint default score for an indicator
+  const getIndicatorMidScore = (ind: { minScore: number; maxScore: number }): number => {
+    const range = getIndicatorRange(ind);
+    return range[Math.floor(range.length / 2)] ?? 84;
+  };
+
+  // Normalize any raw/legacy score into indicator's [min..max] range
+  const normalizeScoreToIndicator = (
+    rawScore: number | undefined,
+    ind: { minScore: number; maxScore: number }
+  ): number => {
+    const range = getIndicatorRange(ind);
+    const min = range[0];
+    const max = range[range.length - 1];
+    if (rawScore === undefined || Number.isNaN(rawScore)) {
+      return getIndicatorMidScore(ind);
+    }
+    // Map legacy 1..4 scores if current indicator range is > 4
+    if (rawScore >= 1 && rawScore <= 4 && min > 4) {
+      return Math.round(min + ((rawScore - 1) / 3) * (max - min));
+    }
+    return Math.min(max, Math.max(min, Math.round(rawScore)));
+  };
 
   // Scores map: { [studentId]: { scores: number[], feedback: string, notes: string } }
   const [studentGrades, setStudentGrades] = useState<
@@ -140,44 +193,92 @@ export const SkillAssessmentView: React.FC<SkillAssessmentViewProps> = ({
   const [isSaving, setIsSaving] = useState(false);
   const [randomAnimationStudent, setRandomAnimationStudent] = useState<Student | null>(null);
 
-  // Track student IDs saved in the current session
-  const [sessionSavedStudentIds, setSessionSavedStudentIds] = useState<string[]>([]);
+  // Track student keys saved in the current session per class & TP
+  const [sessionSavedKeys, setSessionSavedKeys] = useState<string[]>([]);
   // Filter tab for student selection in Langkah 2: 'ungraded' (default) | 'graded' | 'all'
   const [filterGradedStatus, setFilterGradedStatus] = useState<'ungraded' | 'all' | 'graded'>('ungraded');
 
+  const currentClass = useMemo(
+    () => classes.find((c) => c.id === selectedClassId),
+    [classes, selectedClassId]
+  );
+
+  const isSameClass = (recordClassId: string) => {
+    if (recordClassId === selectedClassId) return true;
+    if (!currentClass) return false;
+    if (recordClassId.toLowerCase() === currentClass.name.toLowerCase()) return true;
+    return (
+      normalizeClassKey(recordClassId) === normalizeClassKey(currentClass.name) ||
+      normalizeClassKey(recordClassId) === normalizeClassKey(currentClass.id)
+    );
+  };
+
   // All active students for selected class (sorted alphabetically with class name & normalized fallback)
   const classStudents = useMemo(() => {
-    const curCls = classes.find((c) => c.id === selectedClassId);
     return students
-      .filter((s) => {
-        if (!s.isActive) return false;
-        if (s.classId === selectedClassId) return true;
-        if (curCls) {
-          if (s.classId.toLowerCase() === curCls.name.toLowerCase()) return true;
-          return (
-            normalizeClassKey(s.classId) === normalizeClassKey(curCls.name) ||
-            normalizeClassKey(s.classId) === normalizeClassKey(curCls.id)
-          );
-        }
-        return false;
-      })
+      .filter((s) => s.isActive && isSameClass(s.classId))
       .sort((a, b) => a.name.localeCompare(b.name, 'id-ID'));
-  }, [students, selectedClassId, classes]);
+  }, [students, selectedClassId, currentClass]);
 
-  // Set of student IDs already evaluated & saved for this class, topic, and practice type
-  const alreadyGradedStudentIds = useMemo(() => {
-    const set = new Set<string>(sessionSavedStudentIds);
+  const matchesCurrentSkillSlot = (a: SkillAssessment) => {
+    if (!isSameClass(a.classId)) return false;
+    if (a.academicYear && settings.academicYear && a.academicYear !== settings.academicYear) return false;
+    if (a.semester && settings.semester && a.semester !== settings.semester) return false;
+    if (typeof a.tpNumber === 'number') {
+      return a.tpNumber === selectedTp;
+    }
+    return a.topic === topic && a.practiceType === practiceType;
+  };
+
+  // Track which TP (1..5) already have saved skill scores for this class
+  const tpSavedCounts = useMemo(() => {
+    const counts: Record<number, { count: number; topic?: string }> = {
+      1: { count: 0 },
+      2: { count: 0 },
+      3: { count: 0 },
+      4: { count: 0 },
+      5: { count: 0 },
+    };
     existingAssessments.forEach((a) => {
-      if (
-        a.classId === selectedClassId &&
-        a.topic === topic &&
-        a.practiceType === practiceType
-      ) {
+      if (!isSameClass(a.classId)) return;
+      if (a.academicYear && settings.academicYear && a.academicYear !== settings.academicYear) return;
+      if (a.semester && settings.semester && a.semester !== settings.semester) return;
+      if (typeof a.tpNumber === 'number' && a.tpNumber >= 1 && a.tpNumber <= 5) {
+        counts[a.tpNumber].count += 1;
+        if (!counts[a.tpNumber].topic && a.topic) {
+          counts[a.tpNumber].topic = a.topic;
+        }
+      }
+    });
+    return counts;
+  }, [existingAssessments, selectedClassId, currentClass, settings.academicYear, settings.semester]);
+
+  const handleSelectTp = (tp: number) => {
+    setSelectedTp(tp);
+    const savedTopic = tpSavedCounts[tp]?.topic;
+    if (savedTopic) {
+      setTopic(savedTopic);
+    } else if (semesterMaterials.length > 0) {
+      setTopic(semesterMaterials[(tp - 1) % semesterMaterials.length]);
+    }
+  };
+
+  // Set of student IDs already evaluated & saved for this class & TP
+  const alreadyGradedStudentIds = useMemo(() => {
+    const set = new Set<string>();
+    const prefix = `${selectedClassId}-tp${selectedTp}-`;
+    sessionSavedKeys.forEach((k) => {
+      if (k.startsWith(prefix)) {
+        set.add(k.slice(prefix.length));
+      }
+    });
+    existingAssessments.forEach((a) => {
+      if (matchesCurrentSkillSlot(a)) {
         set.add(a.studentId);
       }
     });
     return set;
-  }, [existingAssessments, selectedClassId, topic, practiceType, sessionSavedStudentIds]);
+  }, [existingAssessments, selectedClassId, currentClass, selectedTp, topic, practiceType, sessionSavedKeys, settings.academicYear, settings.semester]);
 
   // Ungraded students (haven't been evaluated yet for this topic)
   const ungradedStudents = useMemo(() => {
@@ -189,14 +290,16 @@ export const SkillAssessmentView: React.FC<SkillAssessmentViewProps> = ({
     return classStudents.filter((s) => alreadyGradedStudentIds.has(s.id));
   }, [classStudents, alreadyGradedStudentIds]);
 
-  // Students marked as "Hadir" (H) in attendance
+  // Students marked as "Hadir" (H) or "Terlambat" (T) in attendance
   const presentStudentIds = useMemo(() => {
     const dateRecords = attendance.filter(
       (a) => a.classId === selectedClassId && a.date === assessmentDate
     );
 
     if (dateRecords.length > 0) {
-      return new Set(dateRecords.filter((r) => r.status === 'H').map((r) => r.studentId));
+      return new Set(
+        dateRecords.filter((r) => r.status === 'H' || r.status === 'T').map((r) => r.studentId)
+      );
     }
 
     // Fallback: look for the latest attendance date for this class
@@ -206,7 +309,7 @@ export const SkillAssessmentView: React.FC<SkillAssessmentViewProps> = ({
       const latestDate = dates[0];
       return new Set(
         classRecords
-          .filter((r) => r.date === latestDate && r.status === 'H')
+          .filter((r) => r.date === latestDate && (r.status === 'H' || r.status === 'T'))
           .map((r) => r.studentId)
       );
     }
@@ -232,103 +335,109 @@ export const SkillAssessmentView: React.FC<SkillAssessmentViewProps> = ({
     return classStudents.filter((s) => selectedStudentIds.includes(s.id));
   }, [classStudents, selectedStudentIds]);
 
-  // Calculate final score mapped to rubric brackets & randomized with daily attendance sync:
-  // Rubric 4: 86 - 90
-  // Rubric 3: 81 - 85
-  // Rubric 2: 75 - 80
-  // Rubric 1: 70 - 74
-  const calculateFinalScore = (scores: number[], studentId?: string): number => {
+  // Calculate final score as weighted average of indicator scores within [minScore, maxScore]
+  const calculateFinalScore = (scores: number[]): number => {
     let weightedSum = 0;
-    let maxWeightedSum = 0;
+    let totalWeight = 0;
 
     indicators.forEach((ind, idx) => {
-      const score = scores[idx] !== undefined ? scores[idx] : 3;
+      const score = normalizeScoreToIndicator(scores[idx], ind);
       weightedSum += score * ind.weight;
-      maxWeightedSum += 4 * ind.weight;
+      totalWeight += ind.weight;
     });
 
-    if (maxWeightedSum === 0) return 80;
+    if (totalWeight === 0) return 0;
+    return Math.round(weightedSum / totalWeight);
+  };
 
-    // Average rubric rating (1.0 to 4.0)
-    const avgRating = (weightedSum / maxWeightedSum) * 4;
+  // Helper score label relative to indicator min-max
+  const getScoreLabel = (score: number, min: number, max: number): string => {
+    const ratio = max === min ? 1 : (score - min) / (max - min);
+    if (ratio >= 0.75) return 'Sangat Baik';
+    if (ratio >= 0.45) return 'Baik';
+    if (ratio >= 0.2) return 'Cukup';
+    return 'Perlu Bimbingan';
+  };
 
-    // Mapped score ranges based on user specifications:
-    // 4 -> 86-90, 3 -> 81-85, 2 -> 75-80, 1 -> 70-74
-    let minScore = 81;
-    let maxScore = 85;
-
-    if (avgRating >= 3.5) {
-      minScore = 86;
-      maxScore = 90;
-    } else if (avgRating >= 2.5) {
-      minScore = 81;
-      maxScore = 85;
-    } else if (avgRating >= 1.5) {
-      minScore = 75;
-      maxScore = 80;
-    } else {
-      minScore = 70;
-      maxScore = 74;
+  // Score button styling when active relative to indicator min-max
+  const getActiveButtonClass = (score: number, min: number, max: number): string => {
+    const ratio = max === min ? 1 : (score - min) / (max - min);
+    if (ratio >= 0.75) {
+      return 'bg-emerald-600 text-white border-emerald-700 shadow-md ring-2 ring-emerald-400/40 ring-offset-1 font-black scale-105';
     }
+    if (ratio >= 0.45) {
+      return 'bg-blue-600 text-white border-blue-700 shadow-md ring-2 ring-blue-400/40 ring-offset-1 font-black scale-105';
+    }
+    if (ratio >= 0.2) {
+      return 'bg-amber-500 text-white border-amber-600 shadow-md ring-2 ring-amber-400/40 ring-offset-1 font-black scale-105';
+    }
+    return 'bg-rose-500 text-white border-rose-600 shadow-md ring-2 ring-rose-400/40 ring-offset-1 font-black scale-105';
+  };
 
-    // Attendance synchronization:
-    // Analyze student's daily attendance records in this class
-    let attendanceRate = 0.9;
-    if (studentId) {
-      const stAttendance = attendance.filter((a) => a.studentId === studentId);
-      if (stAttendance.length > 0) {
-        const hadirCount = stAttendance.filter((a) => a.status === 'H').length;
-        attendanceRate = hadirCount / stAttendance.length;
+  // Update parameter global Min/Max & sync all indicators
+  const handleParamMinChange = (raw: string) => {
+    setParamMinText(raw);
+    const parsed = parseInt(raw, 10);
+    if (!Number.isNaN(parsed)) {
+      const clampedMin = Math.max(0, Math.min(100, parsed));
+      setParamMinScore(clampedMin);
+      const effectiveMax = Math.max(clampedMin, paramMaxScore);
+      if (effectiveMax !== paramMaxScore) {
+        setParamMaxScore(effectiveMax);
+        setParamMaxText(String(effectiveMax));
       }
-    }
-
-    // Deterministic pseudo-random variation based on student ID, topic, and date
-    // Ensures scores are pleasantly randomized within the bracket without bouncing on re-renders
-    const seed = `${studentId || 'std'}-${topic}-${assessmentDate || ''}`;
-    let hash = 0;
-    for (let i = 0; i < seed.length; i++) {
-      hash = ((hash << 5) - hash) + seed.charCodeAt(i);
-      hash |= 0;
-    }
-    const pseudoRand = Math.abs(Math.sin(hash + 3141.59) * 10000) % 1;
-
-    // Blend: 70% attendance factor + 30% randomized jitter
-    const factor = Math.min(1, Math.max(0, attendanceRate * 0.7 + pseudoRand * 0.3));
-    const finalScore = Math.round(minScore + factor * (maxScore - minScore));
-
-    return Math.min(maxScore, Math.max(minScore, finalScore));
-  };
-
-  // Helper score label
-  const getScoreLabel = (score: number): string => {
-    switch (score) {
-      case 1:
-        return 'Perlu Bimbingan';
-      case 2:
-        return 'Cukup';
-      case 3:
-        return 'Baik';
-      case 4:
-        return 'Sangat Baik';
-      default:
-        return '-';
+      setIndicators((prev) =>
+        prev.map((ind) => ({
+          ...ind,
+          minScore: clampedMin,
+          maxScore: Math.max(clampedMin, ind.maxScore),
+        }))
+      );
     }
   };
 
-  // Score button styling when active
-  const getActiveButtonClass = (score: number): string => {
-    switch (score) {
-      case 1:
-        return 'bg-rose-500 text-white border-rose-600 shadow-md ring-2 ring-rose-400/40 ring-offset-1 font-black scale-105';
-      case 2:
-        return 'bg-amber-500 text-white border-amber-600 shadow-md ring-2 ring-amber-400/40 ring-offset-1 font-black scale-105';
-      case 3:
-        return 'bg-blue-600 text-white border-blue-700 shadow-md ring-2 ring-blue-400/40 ring-offset-1 font-black scale-105';
-      case 4:
-        return 'bg-emerald-600 text-white border-emerald-700 shadow-md ring-2 ring-emerald-400/40 ring-offset-1 font-black scale-105';
-      default:
-        return '';
+  const handleParamMaxChange = (raw: string) => {
+    setParamMaxText(raw);
+    const parsed = parseInt(raw, 10);
+    if (!Number.isNaN(parsed)) {
+      const clampedMax = Math.max(0, Math.min(100, parsed));
+      setParamMaxScore(clampedMax);
+      const effectiveMin = Math.min(paramMinScore, clampedMax);
+      if (effectiveMin !== paramMinScore) {
+        setParamMinScore(effectiveMin);
+        setParamMinText(String(effectiveMin));
+      }
+      setIndicators((prev) =>
+        prev.map((ind) => ({
+          ...ind,
+          minScore: Math.min(ind.minScore, clampedMax),
+          maxScore: Math.max(Math.min(ind.minScore, clampedMax), clampedMax),
+        }))
+      );
     }
+  };
+
+  const handleIndicatorRangeChange = (idx: number, field: 'minScore' | 'maxScore', raw: string) => {
+    const parsed = parseInt(raw, 10);
+    if (Number.isNaN(parsed)) return;
+    const val = Math.max(0, Math.min(100, parsed));
+    setIndicators((prev) =>
+      prev.map((ind, i) => {
+        if (i !== idx) return ind;
+        if (field === 'minScore') {
+          return {
+            ...ind,
+            minScore: val,
+            maxScore: Math.max(val, ind.maxScore),
+          };
+        }
+        return {
+          ...ind,
+          minScore: Math.min(ind.minScore, val),
+          maxScore: val,
+        };
+      })
+    );
   };
 
   // Initialize grades and default student selection when parameters change
@@ -337,22 +446,20 @@ export const SkillAssessmentView: React.FC<SkillAssessmentViewProps> = ({
 
     classStudents.forEach((st) => {
       const found = existingAssessments.find(
-        (a) =>
-          a.classId === selectedClassId &&
-          a.topic === topic &&
-          a.practiceType === practiceType &&
-          a.studentId === st.id
+        (a) => matchesCurrentSkillSlot(a) && a.studentId === st.id
       );
 
       if (found && Array.isArray(found.indicators)) {
         map[st.id] = {
-          scores: found.indicators.map((i) => i.score),
+          scores: indicators.map((ind, idx) =>
+            normalizeScoreToIndicator(found.indicators[idx]?.score, ind)
+          ),
           feedback: found.feedback || feedbackPresets[1],
           notes: found.notes || 'Tuntas',
         };
       } else {
         map[st.id] = {
-          scores: indicators.map(() => 3), // default 3 (Baik)
+          scores: indicators.map((ind) => getIndicatorMidScore(ind)),
           feedback: feedbackPresets[1],
           notes: 'Tuntas',
         };
@@ -369,14 +476,31 @@ export const SkillAssessmentView: React.FC<SkillAssessmentViewProps> = ({
     } else {
       setSelectedStudentIds([]);
     }
-  }, [selectedClassId, topic, practiceType, classStudents.length, indicators.length, existingAssessments]);
+  }, [selectedClassId, selectedTp, topic, practiceType, classStudents.length, indicators.length, existingAssessments, settings.academicYear, settings.semester]);
 
-  // Click 1-4 indicator score for student
+  // Re-clamp student scores if indicator min/max changes
+  useEffect(() => {
+    setStudentGrades((prev) => {
+      const next: typeof prev = {};
+      Object.keys(prev).forEach((sid) => {
+        const cur = prev[sid];
+        next[sid] = {
+          ...cur,
+          scores: indicators.map((ind, idx) => normalizeScoreToIndicator(cur.scores[idx], ind)),
+        };
+      });
+      return next;
+    });
+  }, [indicators]);
+
+  // Click indicator score button within indicator's [min..max] range
   const handleScoreChange = (studentId: string, indicatorIdx: number, val: number) => {
-    const clamped = Math.min(4, Math.max(1, val));
+    const ind = indicators[indicatorIdx];
+    const range = getIndicatorRange(ind);
+    const clamped = Math.min(range[range.length - 1], Math.max(range[0], val));
     setStudentGrades((prev) => {
       const current = prev[studentId] || {
-        scores: indicators.map(() => 3),
+        scores: indicators.map((item) => getIndicatorMidScore(item)),
         feedback: feedbackPresets[1],
         notes: 'Tuntas',
       };
@@ -405,7 +529,15 @@ export const SkillAssessmentView: React.FC<SkillAssessmentViewProps> = ({
   const handleAddIndicator = () => {
     const name = prompt('Masukkan nama kriteria / indikator penilaian:');
     if (name && name.trim()) {
-      setIndicators((prev) => [...prev, { name: name.trim(), weight: 1 }]);
+      setIndicators((prev) => [
+        ...prev,
+        {
+          name: name.trim(),
+          weight: 1,
+          minScore: paramMinScore,
+          maxScore: Math.max(paramMinScore, paramMaxScore),
+        },
+      ]);
     }
   };
 
@@ -488,13 +620,13 @@ export const SkillAssessmentView: React.FC<SkillAssessmentViewProps> = ({
     setRandomAnimationStudent(picked[0]);
   };
 
-  // Apply default score (e.g. 3) to all selected students for current indicator
+  // Apply score to all selected students for current indicator
   const handleSetIndicatorScoreForAllSelected = (indicatorIdx: number, score: number) => {
     setStudentGrades((prev) => {
       const next = { ...prev };
       selectedStudentIds.forEach((sid) => {
         const cur = next[sid] || {
-          scores: indicators.map(() => 3),
+          scores: indicators.map((ind) => getIndicatorMidScore(ind)),
           feedback: feedbackPresets[1],
           notes: 'Tuntas',
         };
@@ -522,32 +654,34 @@ export const SkillAssessmentView: React.FC<SkillAssessmentViewProps> = ({
     try {
       const recordsToSave: SkillAssessment[] = targetStudents.map((st) => {
         const item = studentGrades[st.id] || {
-          scores: indicators.map(() => 3),
+          scores: indicators.map((ind) => getIndicatorMidScore(ind)),
           feedback: feedbackPresets[1],
           notes: 'Tuntas',
         };
 
-        const indList: SkillAssessmentIndicator[] = indicators.map((ind, i) => ({
-          name: ind.name,
-          score: item.scores[i] || 3,
-          weight: ind.weight,
-        }));
+        const indList: SkillAssessmentIndicator[] = indicators.map((ind, i) => {
+          const range = getIndicatorRange(ind);
+          return {
+            name: ind.name,
+            score: normalizeScoreToIndicator(item.scores[i], ind),
+            weight: ind.weight,
+            minScore: range[0],
+            maxScore: range[range.length - 1],
+          };
+        });
 
-        const finalScore = calculateFinalScore(item.scores, st.id);
+        const finalScore = calculateFinalScore(item.scores);
         const existing = existingAssessments.find(
-          (a) =>
-            a.classId === selectedClassId &&
-            a.topic === topic &&
-            a.practiceType === practiceType &&
-            a.studentId === st.id
+          (a) => matchesCurrentSkillSlot(a) && a.studentId === st.id
         );
 
         return {
-          id: existing ? existing.id : `sk-${selectedClassId}-${topic.replace(/\s+/g, '_')}-${st.id}`,
+          id: existing ? existing.id : `sk-${selectedClassId}-tp${selectedTp}-${st.id}`,
           date: assessmentDate,
           classId: selectedClassId,
           subject,
           topic,
+          tpNumber: selectedTp,
           practiceType,
           studentId: st.id,
           studentName: st.name,
@@ -561,11 +695,11 @@ export const SkillAssessmentView: React.FC<SkillAssessmentViewProps> = ({
       });
 
       await onSaveAssessmentBatch(recordsToSave);
-      const savedIds = targetStudents.map((s) => s.id);
-      setSessionSavedStudentIds((prev) => Array.from(new Set([...prev, ...savedIds])));
+      const savedKeys = targetStudents.map((s) => `${selectedClassId}-tp${selectedTp}-${s.id}`);
+      setSessionSavedKeys((prev) => Array.from(new Set([...prev, ...savedKeys])));
       setSelectedStudentIds([]); // clear chosen students so teacher can choose other names without repetition
       setSaveSuccessMsg(
-        `Nilai keterampilan untuk ${recordsToSave.length} murid berhasil disimpan! Mengalihkan ke menu dashboard...`
+        `Nilai keterampilan TP ${selectedTp} (${topic}) untuk ${recordsToSave.length} murid berhasil disimpan! Mengalihkan ke menu dashboard...`
       );
       if (onNavigateToDashboard) {
         setTimeout(() => {
@@ -589,7 +723,7 @@ export const SkillAssessmentView: React.FC<SkillAssessmentViewProps> = ({
             Penilaian Keterampilan
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Penilaian unjuk kerja & praktik PJOK. Tentukan indikator, pilih beberapa murid yang dinilai, lalu klik tombol angka terpisah 1–4 per indikator.
+            Atur rentang nilai Min–Max pada parameter dan indikator, pilih murid, lalu geser kiri-kanan untuk memberi nilai langsung sesuai rentang tersebut.
           </p>
         </div>
 
@@ -634,8 +768,55 @@ export const SkillAssessmentView: React.FC<SkillAssessmentViewProps> = ({
           </button>
         </div>
 
+        {/* TP 1 - TP 5 Quick Selector */}
+        <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
+              Pilih Tujuan Pembelajaran (TP):
+            </span>
+            <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
+              Semester {settings.semester}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {TP_OPTIONS.map((tp) => {
+              const isActive = selectedTp === tp;
+              const savedInfo = tpSavedCounts[tp];
+              const hasSaved = savedInfo && savedInfo.count > 0;
+              return (
+                <button
+                  key={tp}
+                  type="button"
+                  onClick={() => handleSelectTp(tp)}
+                  title={
+                    hasSaved
+                      ? `TP ${tp} sudah tersimpan (${savedInfo.topic || 'Materi tersimpan'})`
+                      : `Pilih TP ${tp}`
+                  }
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all border cursor-pointer ${
+                    isActive
+                      ? 'bg-blue-600 text-white border-blue-700 shadow-xs ring-2 ring-blue-400/40'
+                      : hasSaved
+                      ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 border-emerald-300 dark:border-emerald-800 hover:bg-emerald-100'
+                      : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <span>TP {tp}</span>
+                  {hasSaved && (
+                    <Check
+                      className={`w-3.5 h-3.5 ${
+                        isActive ? 'text-white' : 'text-emerald-600 dark:text-emerald-400'
+                      }`}
+                    />
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
         {/* Form Inputs */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           <div>
             <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">Kelas</label>
             <select
@@ -680,13 +861,23 @@ export const SkillAssessmentView: React.FC<SkillAssessmentViewProps> = ({
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">Materi / Topik Praktik</label>
-            <input
-              type="text"
+            <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
+              Materi (Semester {settings.semester})
+            </label>
+            <select
               value={topic}
               onChange={(e) => setTopic(e.target.value)}
-              className="w-full text-xs px-3 py-2 border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white rounded-lg focus:ring-2 focus:ring-blue-500"
-            />
+              className="w-full text-xs px-3 py-2 border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white rounded-lg focus:ring-2 focus:ring-blue-500 font-medium"
+            >
+              {!semesterMaterials.includes(topic) && topic && (
+                <option value={topic}>{topic}</option>
+              )}
+              {semesterMaterials.map((mat) => (
+                <option key={mat} value={mat}>
+                  {mat}
+                </option>
+              ))}
+            </select>
           </div>
 
           <div>
@@ -698,33 +889,103 @@ export const SkillAssessmentView: React.FC<SkillAssessmentViewProps> = ({
               className="w-full text-xs px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-lg focus:ring-2 focus:ring-blue-500 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-mono"
             />
           </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">Nilai Min (Global)</label>
+            <input
+              type="number"
+              min={0}
+              max={100}
+              value={paramMinText}
+              onChange={(e) => handleParamMinChange(e.target.value)}
+              onBlur={() => setParamMinText(String(paramMinScore))}
+              className="w-full text-xs px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-lg focus:ring-2 focus:ring-blue-500 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-mono font-bold"
+              placeholder="80"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">Nilai Max (Global)</label>
+            <input
+              type="number"
+              min={0}
+              max={100}
+              value={paramMaxText}
+              onChange={(e) => handleParamMaxChange(e.target.value)}
+              onBlur={() => setParamMaxText(String(paramMaxScore))}
+              className="w-full text-xs px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-lg focus:ring-2 focus:ring-blue-500 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-mono font-bold"
+              placeholder="88"
+            />
+          </div>
+
+          <div className="flex flex-col justify-end">
+            <div className="px-3 py-2 rounded-lg bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800/70 text-[11px] text-blue-800 dark:text-blue-200 flex items-center justify-between gap-2">
+              <span className="font-semibold">Tombol Nilai:</span>
+              <span className="font-mono font-bold">
+                {paramMinScore}–{Math.max(paramMinScore, paramMaxScore)} ({Math.max(1, Math.max(paramMinScore, paramMaxScore) - paramMinScore + 1)})
+              </span>
+            </div>
+          </div>
         </div>
 
-        {/* Indicators List Badges */}
+        {/* Indicators List with Per-Indicator Min-Max Controls */}
         <div className="pt-2.5 border-t border-slate-100 dark:border-slate-800">
-          <div className="text-[11px] font-semibold text-slate-600 dark:text-slate-400 mb-2">
-            Indikator yang dinilai ({indicators.length} kriteria):
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <div className="text-[11px] font-semibold text-slate-600 dark:text-slate-400">
+              Indikator yang dinilai ({indicators.length} kriteria) — atur Min & Max tiap indikator bila berbeda:
+            </div>
           </div>
-          <div className="flex flex-wrap gap-2">
-            {indicators.map((ind, i) => (
-              <div
-                key={i}
-                className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-200 text-xs border border-slate-200 dark:border-slate-700 shadow-2xs"
-              >
-                <span className="w-5 h-5 rounded-md bg-blue-600 text-white font-bold text-[11px] flex items-center justify-center shrink-0">
-                  {i + 1}
-                </span>
-                <span className="font-medium">{ind.name}</span>
-                <button
-                  type="button"
-                  onClick={() => handleRemoveIndicator(i)}
-                  className="text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 p-0.5 rounded cursor-pointer transition-colors"
-                  title="Hapus indikator ini"
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+            {indicators.map((ind, i) => {
+              const range = getIndicatorRange(ind);
+              return (
+                <div
+                  key={i}
+                  className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-800/80 text-slate-800 dark:text-slate-200 text-xs border border-slate-200 dark:border-slate-700 shadow-2xs"
                 >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            ))}
+                  <div className="flex items-center gap-2 min-w-0 flex-1">
+                    <span className="w-5 h-5 rounded-md bg-blue-600 text-white font-bold text-[11px] flex items-center justify-center shrink-0">
+                      {i + 1}
+                    </span>
+                    <span className="font-medium truncate" title={ind.name}>
+                      {ind.name}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <label className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">Min</label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={100}
+                      value={ind.minScore}
+                      onChange={(e) => handleIndicatorRangeChange(i, 'minScore', e.target.value)}
+                      className="w-14 text-xs px-1.5 py-1 border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-mono font-bold text-center"
+                    />
+                    <label className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">Max</label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={100}
+                      value={ind.maxScore}
+                      onChange={(e) => handleIndicatorRangeChange(i, 'maxScore', e.target.value)}
+                      className="w-14 text-xs px-1.5 py-1 border border-slate-300 dark:border-slate-600 rounded bg-white dark:bg-slate-900 text-slate-900 dark:text-white font-mono font-bold text-center"
+                    />
+                    <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400 hidden sm:inline">
+                      ({range.length})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveIndicator(i)}
+                      className="text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 p-1 rounded cursor-pointer transition-colors"
+                      title="Hapus indikator ini"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
       </div>
@@ -1096,7 +1357,7 @@ export const SkillAssessmentView: React.FC<SkillAssessmentViewProps> = ({
               Lembar Penilaian Per Indikator Belum Ditampilkan
             </h4>
             <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
-              Silakan buka dropdown pada <strong>Langkah 2</strong> di atas dan centang beberapa nama murid yang akan dinilai. Setelah dicentang, penilaian per indikator dengan tombol nilai 1–4 terpisah akan langsung ditampilkan di sini.
+              Silakan buka dropdown pada <strong>Langkah 2</strong> di atas dan centang beberapa nama murid yang akan dinilai. Setelah dicentang, tombol nilai rentang {paramMinScore}–{Math.max(paramMinScore, paramMaxScore)} yang bisa digeser kiri–kanan akan tampil di sini.
             </p>
           </div>
           <div className="pt-2 flex flex-wrap items-center justify-center gap-2">
@@ -1135,7 +1396,7 @@ export const SkillAssessmentView: React.FC<SkillAssessmentViewProps> = ({
                 Langkah 3
               </span>
               <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
-                Penilaian Indikator (Tombol Terpisah 1–4)
+                Penilaian Indikator (Nama Terkunci · Nilai Geser Kiri–Kanan)
               </span>
             </div>
 
@@ -1183,127 +1444,134 @@ export const SkillAssessmentView: React.FC<SkillAssessmentViewProps> = ({
           </div>
 
 
-            {/* VIEW MODE 1: PER INDIKATOR (SESUAI PERMINTAAN USER) */}
-            {/* "langsung sebelahnya tombol indikator 1 (1-4) pisahkan angkanya, di bawahnya ada lagi nama murid yang dipilih serta tombol indikator 2 dan seterusnya" */}
+            {/* VIEW MODE 1: PER INDIKATOR (NAMA MURID TERKUNCI / BEKU DI KIRI, TOMBOL NILAI MIN-MAX GESER KIRI-KANAN) */}
             {viewMode === 'by-indicator' && (
               <div className="space-y-4">
-                {indicators.map((ind, indIdx) => (
-                  <div
-                    key={indIdx}
-                    className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200/90 dark:border-slate-800 shadow-2xs overflow-hidden"
-                  >
-                    {/* Header Indikator */}
-                    <div className="p-3.5 bg-gradient-to-r from-slate-100 via-slate-50 to-white dark:from-slate-800 dark:via-slate-800/70 dark:to-slate-900 border-b border-slate-200 dark:border-slate-700/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                      <div className="flex items-center gap-3">
-                        <div className="w-8 h-8 rounded-xl bg-blue-600 text-white font-black text-sm flex items-center justify-center shadow-xs shrink-0">
-                          {indIdx + 1}
-                        </div>
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <span className="text-[10px] font-bold uppercase tracking-wider text-blue-600 dark:text-blue-400">
-                              Indikator {indIdx + 1}
-                            </span>
-                            <span className="text-slate-300 dark:text-slate-600">·</span>
-                            <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                              Skala Nilai 1 s/d 4
-                            </span>
+                {indicators.map((ind, indIdx) => {
+                  const range = getIndicatorRange(ind);
+                  const min = range[0];
+                  const max = range[range.length - 1];
+
+                  return (
+                    <div
+                      key={indIdx}
+                      className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200/90 dark:border-slate-800 shadow-2xs overflow-hidden"
+                    >
+                      {/* Header Indikator */}
+                      <div className="p-3.5 bg-gradient-to-r from-slate-100 via-slate-50 to-white dark:from-slate-800 dark:via-slate-800/70 dark:to-slate-900 border-b border-slate-200 dark:border-slate-700/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                        <div className="flex items-center gap-3">
+                          <div className="w-8 h-8 rounded-xl bg-blue-600 text-white font-black text-sm flex items-center justify-center shadow-xs shrink-0">
+                            {indIdx + 1}
                           </div>
-                          <h4 className="text-sm font-bold text-slate-900 dark:text-white leading-tight">
-                            {ind.name}
-                          </h4>
+                          <div>
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-[10px] font-bold uppercase tracking-wider text-blue-600 dark:text-blue-400">
+                                Indikator {indIdx + 1}
+                              </span>
+                              <span className="text-slate-300 dark:text-slate-600">·</span>
+                              <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium">
+                                Rentang Nilai {min} s/d {max} ({range.length} tombol)
+                              </span>
+                            </div>
+                            <h4 className="text-sm font-bold text-slate-900 dark:text-white leading-tight">
+                              {ind.name}
+                            </h4>
+                          </div>
+                        </div>
+
+                        {/* Quick preset for all selected students on this indicator */}
+                        <div className="flex items-center gap-1.5 overflow-x-auto max-w-full pb-0.5 text-[11px]">
+                          <span className="text-slate-500 dark:text-slate-400 shrink-0 hidden sm:inline">Set Semua:</span>
+                          {range.map((num) => (
+                            <button
+                              key={num}
+                              type="button"
+                              onClick={() => handleSetIndicatorScoreForAllSelected(indIdx, num)}
+                              className="px-2 py-0.5 rounded bg-slate-200/70 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-mono font-bold text-[11px] transition-colors cursor-pointer shrink-0"
+                              title={`Set skor ${num} untuk semua murid terpilih pada Indikator ${indIdx + 1}`}
+                            >
+                              {num}
+                            </button>
+                          ))}
                         </div>
                       </div>
 
-                      {/* Quick preset for all selected students on this indicator */}
-                      <div className="flex items-center gap-1.5 self-end sm:self-auto text-[11px]">
-                        <span className="text-slate-500 dark:text-slate-400 hidden sm:inline">Set Semua:</span>
-                        {[1, 2, 3, 4].map((num) => (
-                          <button
-                            key={num}
-                            type="button"
-                            onClick={() => handleSetIndicatorScoreForAllSelected(indIdx, num)}
-                            className="px-2 py-0.5 rounded bg-slate-200/70 dark:bg-slate-800 hover:bg-slate-300 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-mono font-bold text-[11px] transition-colors cursor-pointer"
-                            title={`Set skor ${num} untuk semua murid terpilih pada Indikator ${indIdx + 1}`}
-                          >
-                            {num}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
+                      {/* List of Chosen Students with Frozen Left Name & Horizontal Scrollable Score Buttons */}
+                      <div className="overflow-x-auto">
+                        <div className="min-w-full w-max divide-y divide-slate-100 dark:divide-slate-800">
+                          {chosenStudents.map((st, sIdx) => {
+                            const item = studentGrades[st.id] || {
+                              scores: indicators.map((itemInd) => getIndicatorMidScore(itemInd)),
+                              feedback: feedbackPresets[1],
+                              notes: 'Tuntas',
+                            };
+                            const currentScore = normalizeScoreToIndicator(item.scores[indIdx], ind);
+                            const finalScore = calculateFinalScore(item.scores);
+                            const isPresent = presentStudentIds.has(st.id);
 
-                    {/* List of Chosen Students for this Indicator */}
-                    <div className="divide-y divide-slate-100 dark:divide-slate-800">
-                      {chosenStudents.map((st, sIdx) => {
-                        const item = studentGrades[st.id] || {
-                          scores: indicators.map(() => 3),
-                          feedback: feedbackPresets[1],
-                          notes: 'Tuntas',
-                        };
-                        const currentScore = item.scores[indIdx] || 3;
-                        const finalScore = calculateFinalScore(item.scores, st.id);
-                        const isPresent = presentStudentIds.has(st.id);
-
-                        return (
-                          <div
-                            key={st.id}
-                            className="p-2.5 sm:p-3.5 flex flex-row items-center justify-between gap-2 sm:gap-3 hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
-                          >
-                            {/* Murid Name (NO NIS) - Sejajar dengan tombol di mode handphone */}
-                            <div className="flex items-center gap-1.5 sm:gap-3 min-w-0 flex-1">
-                              <span className="text-xs font-mono font-semibold text-slate-400 dark:text-slate-500 w-4 sm:w-6 text-center tabular-nums shrink-0">
-                                {sIdx + 1}.
-                              </span>
-                              <div className="min-w-0 flex-1">
-                                <div className="flex items-center gap-1.5">
-                                  <span className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white truncate">
-                                    {st.name}
+                            return (
+                              <div
+                                key={st.id}
+                                className="flex items-center group hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
+                              >
+                                {/* Frozen Student Name Column (NO NIS) */}
+                                <div className="sticky left-0 z-10 w-[165px] sm:w-[240px] shrink-0 bg-white dark:bg-slate-900 group-hover:bg-slate-50 dark:group-hover:bg-slate-800/95 py-2.5 px-2.5 sm:px-3.5 border-r border-slate-200 dark:border-slate-700 shadow-[3px_0_8px_-2px_rgba(0,0,0,0.08)] flex items-center gap-1.5 sm:gap-2.5">
+                                  <span className="text-xs font-mono font-semibold text-slate-400 dark:text-slate-500 w-4 sm:w-5 text-center tabular-nums shrink-0">
+                                    {sIdx + 1}.
                                   </span>
-                                  {isPresent && (
-                                    <span className="px-1 py-0.2 sm:px-1.5 sm:py-0.5 rounded text-[9px] sm:text-[10px] font-bold bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 shrink-0">
-                                      Hadir
-                                    </span>
-                                  )}
+                                  <div className="min-w-0 flex-1">
+                                    <div className="flex items-center gap-1">
+                                      <span className="text-xs sm:text-sm font-bold text-slate-900 dark:text-white truncate">
+                                        {st.name}
+                                      </span>
+                                      {isPresent && (
+                                        <span className="px-1 py-0.2 rounded text-[9px] font-bold bg-emerald-100 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 shrink-0">
+                                          Hadir
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="text-[10px] sm:text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1.5 mt-0.5">
+                                      <span>
+                                        Skor: <strong className="text-slate-800 dark:text-slate-200 font-bold font-mono">{currentScore}</strong>
+                                      </span>
+                                      <span>·</span>
+                                      <span>
+                                        Akhir: <strong className="text-blue-600 dark:text-blue-400 font-bold font-mono">{finalScore}</strong>
+                                      </span>
+                                    </div>
+                                  </div>
                                 </div>
-                                <div className="text-[10px] sm:text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1.5 mt-0.5">
-                                  <span>
-                                    Skor: <strong className="text-slate-800 dark:text-slate-200 font-bold">{currentScore}</strong>
-                                  </span>
-                                  <span>·</span>
-                                  <span>
-                                    Nilai: <strong className="text-blue-600 dark:text-blue-400 font-bold">{finalScore}</strong>
-                                  </span>
+
+                                {/* Horizontally Scrollable Score Buttons [min..max] */}
+                                <div className="flex items-center gap-1.5 sm:gap-2 px-3 py-2.5 shrink-0">
+                                  {range.map((num) => {
+                                    const isActive = currentScore === num;
+
+                                    return (
+                                      <button
+                                        key={num}
+                                        type="button"
+                                        onClick={() => handleScoreChange(st.id, indIdx, num)}
+                                        title={`Skor ${num}: ${getScoreLabel(num, min, max)}`}
+                                        className={`w-9 h-9 sm:w-10 sm:h-10 rounded-lg sm:rounded-xl text-xs sm:text-sm font-bold font-mono transition-all flex items-center justify-center border cursor-pointer active:scale-95 shadow-2xs shrink-0 ${
+                                          isActive
+                                            ? getActiveButtonClass(num, min, max)
+                                            : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 hover:border-slate-300'
+                                        }`}
+                                      >
+                                        <span>{num}</span>
+                                      </button>
+                                    );
+                                  })}
                                 </div>
                               </div>
-                            </div>
-
-                            {/* PISAHKAN ANGKANYA: SEPARATED DISTINCT BUTTONS [ 1 ] [ 2 ] [ 3 ] [ 4 ] - SEJAJAR DI MODE HANDPHONE */}
-                            <div className="flex items-center gap-1 sm:gap-2.5 shrink-0">
-                              {[1, 2, 3, 4].map((num) => {
-                                const isActive = currentScore === num;
-
-                                return (
-                                  <button
-                                    key={num}
-                                    type="button"
-                                    onClick={() => handleScoreChange(st.id, indIdx, num)}
-                                    title={`Skor ${num}: ${getScoreLabel(num)}`}
-                                    className={`w-8 h-8 sm:w-11 sm:h-11 rounded-lg sm:rounded-xl text-xs sm:text-base font-bold font-mono transition-all flex items-center justify-center border cursor-pointer active:scale-95 shadow-2xs ${
-                                      isActive
-                                        ? getActiveButtonClass(num)
-                                        : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 hover:border-slate-300'
-                                    }`}
-                                  >
-                                    <span>{num}</span>
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          </div>
-                        );
-                      })}
+                            );
+                          })}
+                        </div>
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
 
@@ -1312,11 +1580,11 @@ export const SkillAssessmentView: React.FC<SkillAssessmentViewProps> = ({
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                 {chosenStudents.map((st, sIdx) => {
                   const item = studentGrades[st.id] || {
-                    scores: indicators.map(() => 3),
+                    scores: indicators.map((itemInd) => getIndicatorMidScore(itemInd)),
                     feedback: feedbackPresets[1],
                     notes: 'Tuntas',
                   };
-                  const finalScore = calculateFinalScore(item.scores, st.id);
+                  const finalScore = calculateFinalScore(item.scores);
                   const isPresent = presentStudentIds.has(st.id);
 
                   return (
@@ -1349,11 +1617,11 @@ export const SkillAssessmentView: React.FC<SkillAssessmentViewProps> = ({
                           <span className="text-[10px] text-slate-400 block font-semibold uppercase">Nilai Akhir</span>
                           <span
                             className={`font-mono font-bold text-sm px-2.5 py-0.5 rounded-md border ${
-                              finalScore >= 80
+                              finalScore >= 85
                                 ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border-emerald-200'
-                                : finalScore >= 70
+                                : finalScore >= 75
                                 ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border-blue-200'
-                                : finalScore >= 60
+                                : finalScore >= 65
                                 ? 'bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border-amber-200'
                                 : 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border-rose-200'
                             }`}
@@ -1364,48 +1632,49 @@ export const SkillAssessmentView: React.FC<SkillAssessmentViewProps> = ({
                       </div>
 
                       {/* Indicators rows for this student */}
-                      <div className="p-3.5 space-y-3.5 divide-y divide-slate-100 dark:divide-slate-800">
+                      <div className="p-3.5 space-y-2.5 divide-y divide-slate-100 dark:divide-slate-800">
                         {indicators.map((ind, i) => {
-                          const currentScore = item.scores[i] || 3;
+                          const range = getIndicatorRange(ind);
+                          const min = range[0];
+                          const max = range[range.length - 1];
+                          const currentScore = normalizeScoreToIndicator(item.scores[i], ind);
 
                           return (
-                            <div
-                              key={i}
-                              className="pt-2.5 first:pt-0 flex flex-row items-center justify-between gap-2"
-                            >
-                              <div className="min-w-0 flex-1 pr-1.5">
-                                <span className="text-[10px] sm:text-[11px] font-bold text-blue-600 dark:text-blue-400 uppercase tracking-wider block">
-                                  Indikator {i + 1}
-                                </span>
-                                <span className="text-xs font-semibold text-slate-800 dark:text-slate-200 block truncate">
-                                  {ind.name}
-                                </span>
-                                <span className="text-[10px] text-slate-500 dark:text-slate-400">
-                                  Skor: {currentScore} ({getScoreLabel(currentScore)})
-                                </span>
-                              </div>
+                            <div key={i} className="pt-2.5 first:pt-0 overflow-x-auto">
+                              <div className="flex items-center min-w-full w-max gap-2">
+                                <div className="sticky left-0 z-10 w-[145px] sm:w-[190px] shrink-0 bg-white dark:bg-slate-900 pr-2 border-r border-slate-100 dark:border-slate-800 shadow-[2px_0_6px_-2px_rgba(0,0,0,0.06)]">
+                                  <span className="text-[10px] font-bold text-blue-600 dark:text-blue-400 uppercase tracking-wider block">
+                                    Indikator {i + 1} ({min}–{max})
+                                  </span>
+                                  <span className="text-xs font-semibold text-slate-800 dark:text-slate-200 block truncate">
+                                    {ind.name}
+                                  </span>
+                                  <span className="text-[10px] text-slate-500 dark:text-slate-400 font-mono">
+                                    Skor: {currentScore}
+                                  </span>
+                                </div>
 
-                              {/* Separated 1-4 buttons - Sejajar di mode handphone */}
-                              <div className="flex items-center gap-1 sm:gap-2 shrink-0">
-                                {[1, 2, 3, 4].map((num) => {
-                                  const isActive = currentScore === num;
+                                <div className="flex items-center gap-1.5 shrink-0 pl-1">
+                                  {range.map((num) => {
+                                    const isActive = currentScore === num;
 
-                                  return (
-                                    <button
-                                      key={num}
-                                      type="button"
-                                      onClick={() => handleScoreChange(st.id, i, num)}
-                                      title={`Skor ${num}: ${getScoreLabel(num)}`}
-                                      className={`w-8 h-8 sm:w-10 sm:h-10 rounded-lg sm:rounded-xl text-xs sm:text-sm font-bold font-mono transition-all flex items-center justify-center border cursor-pointer active:scale-95 shadow-2xs ${
-                                        isActive
-                                          ? getActiveButtonClass(num)
-                                          : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
-                                      }`}
-                                    >
-                                      {num}
-                                    </button>
-                                  );
-                                })}
+                                    return (
+                                      <button
+                                        key={num}
+                                        type="button"
+                                        onClick={() => handleScoreChange(st.id, i, num)}
+                                        title={`Skor ${num}: ${getScoreLabel(num, min, max)}`}
+                                        className={`w-8 h-8 sm:w-9 sm:h-9 rounded-lg text-xs font-bold font-mono transition-all flex items-center justify-center border cursor-pointer active:scale-95 shadow-2xs shrink-0 ${
+                                          isActive
+                                            ? getActiveButtonClass(num, min, max)
+                                            : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
+                                        }`}
+                                      >
+                                        {num}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
                               </div>
                             </div>
                           );
@@ -1448,24 +1717,31 @@ export const SkillAssessmentView: React.FC<SkillAssessmentViewProps> = ({
               </div>
             )}
 
-            {/* VIEW MODE 3: TABEL RINGKAS (NO NIS COLUMN) */}
+            {/* VIEW MODE 3: TABEL RINGKAS (NAMA MURID BEKU DI KIRI, INDIKATOR GESER KIRI-KANAN) */}
             {viewMode === 'table' && (
               <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200/80 dark:border-slate-800 shadow-2xs overflow-hidden">
                 <div className="overflow-x-auto">
                   <table className="w-full text-left text-xs text-slate-700 dark:text-slate-200">
                     <thead className="bg-slate-50 dark:bg-slate-800/80 text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider border-b border-slate-200 dark:border-slate-800">
                       <tr>
-                        <th className="py-2.5 px-3 w-10 text-center">No</th>
-                        {/* STRICTLY NO NIS PER REQUEST */}
-                        <th className="py-2.5 px-3 min-w-[180px]">Nama Murid</th>
-                        {indicators.map((ind, i) => (
-                          <th key={i} className="py-2.5 px-3 text-center min-w-[150px]">
-                            <div className="font-bold text-slate-700 dark:text-slate-200">Indikator {i + 1}</div>
-                            <div className="text-[10px] font-normal text-slate-400 truncate max-w-[140px] mx-auto">
-                              {ind.name}
-                            </div>
-                          </th>
-                        ))}
+                        <th className="py-2.5 px-2.5 w-10 text-center">No</th>
+                        {/* Frozen Student Name Header */}
+                        <th className="sticky left-0 z-10 bg-slate-50 dark:bg-slate-800 py-2.5 px-3 min-w-[165px] sm:min-w-[210px] border-r border-slate-200 dark:border-slate-700 shadow-[3px_0_8px_-2px_rgba(0,0,0,0.08)]">
+                          Nama Murid
+                        </th>
+                        {indicators.map((ind, i) => {
+                          const range = getIndicatorRange(ind);
+                          return (
+                            <th key={i} className="py-2.5 px-3 text-center min-w-[220px]">
+                              <div className="font-bold text-slate-700 dark:text-slate-200">
+                                Indikator {i + 1} ({range[0]}–{range[range.length - 1]})
+                              </div>
+                              <div className="text-[10px] font-normal text-slate-400 truncate max-w-[200px] mx-auto">
+                                {ind.name}
+                              </div>
+                            </th>
+                          );
+                        })}
                         <th className="py-2.5 px-3 text-center w-24">Nilai Akhir</th>
                         <th className="py-2.5 px-3 min-w-[200px]">Umpan Balik</th>
                       </tr>
@@ -1473,49 +1749,53 @@ export const SkillAssessmentView: React.FC<SkillAssessmentViewProps> = ({
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                       {chosenStudents.map((st, idx) => {
                         const item = studentGrades[st.id] || {
-                          scores: indicators.map(() => 3),
+                          scores: indicators.map((itemInd) => getIndicatorMidScore(itemInd)),
                           feedback: feedbackPresets[1],
                           notes: 'Tuntas',
                         };
-                        const final = calculateFinalScore(item.scores, st.id);
+                        const final = calculateFinalScore(item.scores);
                         const isPresent = presentStudentIds.has(st.id);
 
                         return (
-                          <tr key={st.id} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/50">
-                            <td className="py-2.5 px-3 text-center font-mono text-slate-400 tabular-nums">
+                          <tr key={st.id} className="group hover:bg-slate-50/80 dark:hover:bg-slate-800/50">
+                            <td className="py-2.5 px-2.5 text-center font-mono text-slate-400 tabular-nums">
                               {idx + 1}
                             </td>
-                            {/* NO NIS */}
-                            <td className="py-2.5 px-3">
-                              <div className="flex items-center gap-2">
-                                <span className="font-semibold text-slate-900 dark:text-white">
+                            {/* Frozen Student Name Cell */}
+                            <td className="sticky left-0 z-10 bg-white dark:bg-slate-900 group-hover:bg-slate-50 dark:group-hover:bg-slate-800/95 py-2.5 px-3 border-r border-slate-200 dark:border-slate-700 shadow-[3px_0_8px_-2px_rgba(0,0,0,0.08)]">
+                              <div className="flex items-center gap-1.5">
+                                <span className="font-semibold text-slate-900 dark:text-white truncate max-w-[130px] sm:max-w-[170px]">
                                   {st.name}
                                 </span>
                                 {isPresent && (
-                                  <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300">
+                                  <span className="px-1 py-0.2 rounded text-[9px] font-bold bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 shrink-0">
                                     Hadir
                                   </span>
                                 )}
                               </div>
                             </td>
 
-                            {/* Indicators separated buttons */}
-                            {indicators.map((_, i) => {
-                              const currentScore = item.scores[i] || 3;
+                            {/* Indicators separated dynamic Min-Max buttons */}
+                            {indicators.map((ind, i) => {
+                              const range = getIndicatorRange(ind);
+                              const min = range[0];
+                              const max = range[range.length - 1];
+                              const currentScore = normalizeScoreToIndicator(item.scores[i], ind);
+
                               return (
-                                <td key={i} className="py-2.5 px-2 text-center">
-                                  <div className="inline-flex items-center justify-center gap-1.5">
-                                    {[1, 2, 3, 4].map((num) => {
+                                <td key={i} className="py-2.5 px-2.5 text-center">
+                                  <div className="inline-flex items-center justify-center gap-1 w-max">
+                                    {range.map((num) => {
                                       const isActive = currentScore === num;
                                       return (
                                         <button
                                           key={num}
                                           type="button"
                                           onClick={() => handleScoreChange(st.id, i, num)}
-                                          title={`Skor ${num}: ${getScoreLabel(num)}`}
-                                          className={`w-7 h-7 rounded-md text-xs font-mono font-bold transition-all flex items-center justify-center cursor-pointer active:scale-90 ${
+                                          title={`Skor ${num}: ${getScoreLabel(num, min, max)}`}
+                                          className={`w-7 h-7 rounded-md text-[11px] font-mono font-bold transition-all flex items-center justify-center cursor-pointer active:scale-90 shrink-0 ${
                                             isActive
-                                              ? getActiveButtonClass(num)
+                                              ? getActiveButtonClass(num, min, max)
                                               : 'bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:bg-slate-200 dark:hover:bg-slate-700'
                                           }`}
                                         >
@@ -1531,11 +1811,11 @@ export const SkillAssessmentView: React.FC<SkillAssessmentViewProps> = ({
                             <td className="py-2.5 px-3 text-center">
                               <span
                                 className={`font-mono font-bold text-xs px-2.5 py-1 rounded-md border tabular-nums ${
-                                  final >= 80
+                                  final >= 85
                                     ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border-emerald-200'
-                                    : final >= 70
+                                    : final >= 75
                                     ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-800 dark:text-blue-300 border-blue-200'
-                                    : final >= 60
+                                    : final >= 65
                                     ? 'bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border-amber-200'
                                     : 'bg-rose-50 dark:bg-rose-950/60 text-rose-800 dark:text-rose-300 border-rose-200'
                                 }`}
@@ -1569,7 +1849,7 @@ export const SkillAssessmentView: React.FC<SkillAssessmentViewProps> = ({
                   Total {chosenStudents.length} murid dinilai
                 </span>
                 <span>·</span>
-                <span>Nilai 1–4 otomatis dikonversi ke skala 0–100</span>
+                <span>Skor tiap indikator pada rentang Min–Max dirata-ratakan menjadi Nilai Akhir</span>
               </div>
 
               <div className="flex items-center gap-2">

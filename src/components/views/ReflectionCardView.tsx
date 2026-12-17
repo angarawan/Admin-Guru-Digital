@@ -21,6 +21,7 @@ import {
   ReflectionEmotion,
 } from '../../types';
 import { Modal } from '../ui/Modal';
+import { getMaterialsForSemester } from '../../constants/materials';
 
 interface ReflectionCardViewProps {
   reflections: ReflectionCard[];
@@ -30,6 +31,7 @@ interface ReflectionCardViewProps {
   onSaveReflection: (card: ReflectionCard) => Promise<void>;
   onDeleteReflection: (id: string) => Promise<void>;
   onBatchDeleteReflections?: (ids: string[]) => Promise<void>;
+  onNavigateToDashboard?: () => void;
 }
 
 export const ReflectionCardView: React.FC<ReflectionCardViewProps> = ({
@@ -40,6 +42,7 @@ export const ReflectionCardView: React.FC<ReflectionCardViewProps> = ({
   onSaveReflection,
   onDeleteReflection,
   onBatchDeleteReflections,
+  onNavigateToDashboard,
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedClassFilter, setSelectedClassFilter] = useState('all');
@@ -58,6 +61,7 @@ export const ReflectionCardView: React.FC<ReflectionCardViewProps> = ({
   }, [classes, selectedClassFilter]);
 
   const todayStr = new Date().toISOString().split('T')[0];
+  const semesterMaterials = getMaterialsForSemester(settings.semester);
 
   // Form State
   const [formData, setFormData] = useState<Partial<ReflectionCard>>({
@@ -65,7 +69,7 @@ export const ReflectionCardView: React.FC<ReflectionCardViewProps> = ({
     classId: classes[0]?.id || '',
     studentId: students[0]?.id || '',
     studentName: students[0]?.name || '',
-    topic: '',
+    topic: semesterMaterials[0] || '',
     understood: '',
     difficulties: '',
     interestingParts: '',
@@ -97,7 +101,7 @@ export const ReflectionCardView: React.FC<ReflectionCardViewProps> = ({
       classId: firstStudent?.classId || classes[0]?.id || '',
       studentId: firstStudent?.id || '',
       studentName: firstStudent?.name || '',
-      topic: '',
+      topic: semesterMaterials[0] || '',
       understood: '',
       difficulties: '',
       interestingParts: '',
@@ -149,6 +153,12 @@ export const ReflectionCardView: React.FC<ReflectionCardViewProps> = ({
 
     await onSaveReflection(item);
     setIsModalOpen(false);
+
+    if (onNavigateToDashboard) {
+      setTimeout(() => {
+        onNavigateToDashboard();
+      }, 500);
+    }
   };
 
   const handleDelete = async (card: ReflectionCard) => {
@@ -496,16 +506,23 @@ export const ReflectionCardView: React.FC<ReflectionCardViewProps> = ({
 
           <div>
             <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
-              Materi Pembelajaran *
+              Materi Pembelajaran (Semester {settings.semester}) *
             </label>
-            <input
-              type="text"
+            <select
               required
               value={formData.topic || ''}
               onChange={(e) => setFormData({ ...formData, topic: e.target.value })}
-              placeholder="Contoh: Turunan Fungsi Komposisi"
-              className="w-full text-xs px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-lg focus:ring-2 focus:ring-blue-500 bg-white dark:bg-slate-800 text-slate-900 dark:text-white"
-            />
+              className="w-full text-xs px-3 py-2 border border-slate-300 dark:border-slate-700 rounded-lg focus:ring-2 focus:ring-blue-500 bg-white dark:bg-slate-800 text-slate-900 dark:text-white font-medium"
+            >
+              {formData.topic && !semesterMaterials.includes(formData.topic) && (
+                <option value={formData.topic}>{formData.topic}</option>
+              )}
+              {semesterMaterials.map((mat) => (
+                <option key={mat} value={mat}>
+                  {mat}
+                </option>
+              ))}
+            </select>
           </div>
 
           {/* Emoji Selection Bar (Mandatory per section 11) */}

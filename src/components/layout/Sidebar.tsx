@@ -130,6 +130,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
           iconColor: 'text-amber-300',
         },
         {
+          id: 'nilai_sts_sas',
+          label: 'Penilaian STS & SAS',
+          icon: FileSpreadsheet,
+          iconColor: 'text-cyan-300',
+        },
+        {
           id: 'nilai_keterampilan',
           label: 'Penilaian Keterampilan',
           icon: Award,
@@ -157,7 +163,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         },
         {
           id: 'rekap_absensi',
-          label: 'Rekap Absen',
+          label: 'Rekapitulasi Kehadiran Murid',
           icon: FileSpreadsheet,
           iconColor: 'text-purple-300',
         },

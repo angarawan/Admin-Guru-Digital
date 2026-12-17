@@ -167,12 +167,13 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
     }));
   };
 
-  // Compute live statistics
+  // Compute live statistics for current session
   const stats = useMemo(() => {
     let hadir = 0;
     let sakit = 0;
     let izin = 0;
     let alpa = 0;
+    let terlambat = 0;
     let belum = 0;
 
     classStudents.forEach((s) => {
@@ -181,14 +182,56 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
       else if (st === 'S') sakit++;
       else if (st === 'I') izin++;
       else if (st === 'A') alpa++;
+      else if (st === 'T') terlambat++;
       else belum++;
     });
 
     const total = classStudents.length;
-    const persentase = total > 0 ? Math.round((hadir / total) * 100) : 0;
+    const persentase = total > 0 ? Math.round(((hadir + terlambat) / total) * 100) : 0;
 
-    return { total, hadir, sakit, izin, alpa, belum, persentase };
+    return { total, hadir, sakit, izin, alpa, terlambat, belum, persentase };
   }, [classStudents, studentStatuses]);
+
+  // Compute cumulative H, S, I, A, T counts per student across all saved sessions + live current selection
+  const studentHistoryCounts = useMemo(() => {
+    const map: Record<string, { H: number; S: number; I: number; A: number; T: number }> = {};
+
+    classStudents.forEach((student) => {
+      let H = 0;
+      let S = 0;
+      let I = 0;
+      let A = 0;
+      let T = 0;
+
+      // Count historical saved records excluding the currently edited date+class+period slot
+      existingAttendance.forEach((rec) => {
+        if (rec.studentId !== student.id) return;
+        const isCurrentSlot =
+          rec.date === selectedDate &&
+          rec.classId === selectedClassId &&
+          rec.period === selectedPeriod;
+        if (isCurrentSlot) return;
+
+        if (rec.status === 'H') H++;
+        else if (rec.status === 'S') S++;
+        else if (rec.status === 'I') I++;
+        else if (rec.status === 'A') A++;
+        else if (rec.status === 'T') T++;
+      });
+
+      // Add live status for the current slot
+      const currentStatus = studentStatuses[student.id]?.status;
+      if (currentStatus === 'H') H++;
+      else if (currentStatus === 'S') S++;
+      else if (currentStatus === 'I') I++;
+      else if (currentStatus === 'A') A++;
+      else if (currentStatus === 'T') T++;
+
+      map[student.id] = { H, S, I, A, T };
+    });
+
+    return map;
+  }, [classStudents, existingAttendance, studentStatuses, selectedDate, selectedClassId, selectedPeriod]);
 
   // Save Attendance Handler
   const handleSaveAttendance = async () => {
@@ -207,6 +250,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
       let countS = 0;
       let countI = 0;
       let countA = 0;
+      let countT = 0;
 
       classStudents.forEach((student) => {
         const item = studentStatuses[student.id];
@@ -225,6 +269,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
           else if (status === 'S') countS++;
           else if (status === 'I') countI++;
           else if (status === 'A') countA++;
+          else if (status === 'T') countT++;
 
           recordsToSave.push({
             id: existing ? existing.id : `att-${selectedDate}-${selectedClassId}-${selectedPeriod}-${student.id}`,
@@ -263,6 +308,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
         if (countS > 0) detailParts.push(`${countS} Sakit`);
         if (countI > 0) detailParts.push(`${countI} Izin`);
         if (countA > 0) detailParts.push(`${countA} Alpa`);
+        if (countT > 0) detailParts.push(`${countT} Terlambat`);
         setSaveSuccessMessage(
           `Presensi tanggal ${selectedDate} kelas ${className} berhasil disimpan: ${detailParts.join(', ')} (${totalMarked} dari ${classStudents.length} murid). Mengalihkan ke menu dashboard...`
         );
@@ -365,13 +411,13 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
       </div>
 
       {/* Attendance Form & Students Table */}
-      <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200/80 dark:border-slate-800 shadow-2xs overflow-hidden">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between px-4 py-3 bg-slate-50 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-800 gap-2.5">
-          <div className="flex items-center gap-2">
+      <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200/80 dark:border-slate-800 shadow-2xs overflow-x-clip">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between px-4 py-3 bg-slate-50 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-800 gap-2.5 rounded-t-xl">
+          <div className="flex items-center gap-2 flex-wrap">
             <span className="text-xs font-bold text-slate-800 dark:text-white">
               Daftar Murid Kelas {classes.find((c) => c.id === selectedClassId)?.name}
             </span>
-            <span className="text-xs text-slate-500 dark:text-slate-400">({classStudents.length} murid terdaftar)</span>
+            <span className="text-xs text-slate-500 dark:text-slate-400">({classStudents.length} murid)</span>
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
@@ -397,21 +443,52 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
 
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs text-slate-700 dark:text-slate-200">
-            <thead className="bg-slate-50/95 dark:bg-slate-800 text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider border-b border-slate-200 dark:border-slate-800 sticky top-0 z-10 shadow-2xs">
+            <thead className="bg-slate-50/95 dark:bg-slate-800 text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider border-b border-slate-200 dark:border-slate-800 sticky top-0 z-20 shadow-2xs">
+              <tr className="border-b border-slate-200/70 dark:border-slate-700/70">
+                <th
+                  rowSpan={2}
+                  className="py-2 px-2.5 sm:px-4 sticky left-0 z-30 bg-slate-50 dark:bg-slate-800 w-[134px] min-w-[134px] max-w-[134px] sm:w-[220px] sm:min-w-[220px] sm:max-w-[220px] border-r border-slate-200 dark:border-slate-700 shadow-[3px_0_8px_-2px_rgba(0,0,0,0.08)] align-middle"
+                >
+                  Nama Murid
+                </th>
+                <th colSpan={5} className="py-1 px-1 text-center text-[10px] font-bold text-slate-500 dark:text-slate-400 tracking-wider">
+                  Absensi
+                </th>
+                <th colSpan={5} className="py-1 px-1 text-center text-[10px] font-bold text-slate-600 dark:text-slate-300 tracking-wider border-l-2 border-slate-200 dark:border-slate-700 bg-slate-100/70 dark:bg-slate-800/90">
+                  Rekap Jumlah <span className="sm:hidden font-normal">(Geser →)</span>
+                </th>
+              </tr>
               <tr>
-                <th className="py-2.5 px-2 sm:px-3 w-8 sm:w-12 text-center shrink-0">No</th>
-                <th className="py-2.5 px-3 sm:px-4">Nama Murid</th>
-                <th className="py-2.5 px-1 w-9 sm:w-11 text-center text-emerald-700 dark:text-emerald-400 font-bold shrink-0" title="Hadir (H)">
+                <th className="py-1.5 px-0.5 sm:px-1 w-8 sm:w-11 text-center text-emerald-700 dark:text-emerald-400 font-bold shrink-0" title="Hadir (H)">
                   H
                 </th>
-                <th className="py-2.5 px-1 w-9 sm:w-11 text-center text-blue-700 dark:text-blue-400 font-bold shrink-0" title="Sakit (S)">
+                <th className="py-1.5 px-0.5 sm:px-1 w-8 sm:w-11 text-center text-blue-700 dark:text-blue-400 font-bold shrink-0" title="Sakit (S)">
                   S
                 </th>
-                <th className="py-2.5 px-1 w-9 sm:w-11 text-center text-amber-700 dark:text-amber-400 font-bold shrink-0" title="Izin (I)">
+                <th className="py-1.5 px-0.5 sm:px-1 w-8 sm:w-11 text-center text-amber-700 dark:text-amber-400 font-bold shrink-0" title="Izin (I)">
                   I
                 </th>
-                <th className="py-2.5 px-1 w-9 sm:w-11 text-center text-rose-700 dark:text-rose-400 font-bold shrink-0" title="Alpa (A)">
+                <th className="py-1.5 px-0.5 sm:px-1 w-8 sm:w-11 text-center text-rose-700 dark:text-rose-400 font-bold shrink-0" title="Alpa (A)">
                   A
+                </th>
+                <th className="py-1.5 px-0.5 sm:px-1 w-8 sm:w-11 text-center text-purple-700 dark:text-purple-400 font-bold shrink-0" title="Terlambat (T)">
+                  T
+                </th>
+
+                <th className="py-1.5 px-1 w-9 sm:w-11 text-center text-emerald-700 dark:text-emerald-400 font-bold shrink-0 border-l-2 border-slate-200 dark:border-slate-700 bg-slate-100/70 dark:bg-slate-800/90" title="Jumlah Hadir (H)">
+                  H
+                </th>
+                <th className="py-1.5 px-1 w-9 sm:w-11 text-center text-blue-700 dark:text-blue-400 font-bold shrink-0 bg-slate-100/70 dark:bg-slate-800/90" title="Jumlah Sakit (S)">
+                  S
+                </th>
+                <th className="py-1.5 px-1 w-9 sm:w-11 text-center text-amber-700 dark:text-amber-400 font-bold shrink-0 bg-slate-100/70 dark:bg-slate-800/90" title="Jumlah Izin (I)">
+                  I
+                </th>
+                <th className="py-1.5 px-1 w-9 sm:w-11 text-center text-rose-700 dark:text-rose-400 font-bold shrink-0 bg-slate-100/70 dark:bg-slate-800/90" title="Jumlah Alpa (A)">
+                  A
+                </th>
+                <th className="py-1.5 px-1 w-9 sm:w-11 text-center text-purple-700 dark:text-purple-400 font-bold shrink-0 bg-slate-100/70 dark:bg-slate-800/90" title="Jumlah Terlambat (T)">
+                  T
                 </th>
               </tr>
             </thead>
@@ -419,20 +496,23 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
               {classStudents.length > 0 ? (
                 classStudents.map((student, idx) => {
                   const current = studentStatuses[student.id] || { status: '', notes: '' };
+                  const hist = studentHistoryCounts[student.id] || { H: 0, S: 0, I: 0, A: 0, T: 0 };
                   return (
                     <tr
                       key={student.id}
-                      className="hover:bg-slate-50/80 dark:hover:bg-slate-800/50 transition-colors"
+                      className="group hover:bg-slate-50/80 dark:hover:bg-slate-800/50 transition-colors"
                     >
-                      <td className="py-2.5 px-2 sm:px-3 text-center font-mono text-slate-400 dark:text-slate-500 tabular-nums shrink-0">
-                        {idx + 1}
-                      </td>
-                      <td className="py-2.5 px-3 sm:px-4 font-semibold text-xs sm:text-sm text-slate-900 dark:text-white leading-normal">
-                        {student.name}
+                      <td className="py-2.5 px-2.5 sm:px-4 font-semibold text-xs sm:text-sm text-slate-900 dark:text-white leading-snug sticky left-0 z-10 bg-white dark:bg-slate-900 group-hover:bg-slate-50 dark:group-hover:bg-slate-800/95 w-[134px] min-w-[134px] max-w-[134px] sm:w-[220px] sm:min-w-[220px] sm:max-w-[220px] border-r border-slate-200 dark:border-slate-700 shadow-[3px_0_8px_-2px_rgba(0,0,0,0.08)]">
+                        <div className="flex items-start gap-1.5">
+                          <span className="font-mono text-[11px] sm:text-xs text-slate-400 dark:text-slate-500 tabular-nums shrink-0 mt-0.5">
+                            {idx + 1}.
+                          </span>
+                          <span className="break-words min-w-0">{student.name}</span>
+                        </div>
                       </td>
 
                       {/* Kolom Terkunci: H (Hadir) */}
-                      <td className="py-2.5 px-1 text-center shrink-0">
+                      <td className="py-2.5 px-0.5 sm:px-1 text-center shrink-0">
                         <button
                           type="button"
                           onClick={() => handleStatusChange(student.id, 'H')}
@@ -448,7 +528,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                       </td>
 
                       {/* Kolom Terkunci: S (Sakit) */}
-                      <td className="py-2.5 px-1 text-center shrink-0">
+                      <td className="py-2.5 px-0.5 sm:px-1 text-center shrink-0">
                         <button
                           type="button"
                           onClick={() => handleStatusChange(student.id, 'S')}
@@ -464,7 +544,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                       </td>
 
                       {/* Kolom Terkunci: I (Izin) */}
-                      <td className="py-2.5 px-1 text-center shrink-0">
+                      <td className="py-2.5 px-0.5 sm:px-1 text-center shrink-0">
                         <button
                           type="button"
                           onClick={() => handleStatusChange(student.id, 'I')}
@@ -480,7 +560,7 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                       </td>
 
                       {/* Kolom Terkunci: A (Alpa) */}
-                      <td className="py-2.5 px-1 text-center shrink-0">
+                      <td className="py-2.5 px-0.5 sm:px-1 text-center shrink-0">
                         <button
                           type="button"
                           onClick={() => handleStatusChange(student.id, 'A')}
@@ -494,12 +574,70 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
                           A
                         </button>
                       </td>
+
+                      {/* Kolom Terkunci: T (Terlambat) */}
+                      <td className="py-2.5 px-0.5 sm:px-1 text-center shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleStatusChange(student.id, 'T')}
+                          title={`${student.name}: Terlambat (T)`}
+                          className={`w-7 h-7 sm:w-8 sm:h-8 rounded-md font-bold text-xs inline-flex items-center justify-center transition-all cursor-pointer ${
+                            current.status === 'T'
+                              ? 'bg-purple-600 text-white shadow-xs ring-2 ring-purple-300 dark:ring-purple-700 font-black scale-105'
+                              : 'text-slate-400 hover:text-purple-700 hover:bg-purple-50 dark:hover:bg-purple-950/40 border border-slate-200 dark:border-slate-700'
+                          }`}
+                        >
+                          T
+                        </button>
+                      </td>
+
+                      {/* Kolom Rekap Geser Kanan: H, S, I, A, T */}
+                      <td className="py-2.5 px-1 text-center shrink-0 border-l-2 border-slate-200 dark:border-slate-700 bg-slate-50/40 dark:bg-slate-800/20">
+                        <span
+                          title={`Total Hadir: ${hist.H} kali`}
+                          className="w-7 h-7 sm:w-8 sm:h-8 rounded-md font-mono font-bold text-xs inline-flex items-center justify-center tabular-nums bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200/80 dark:border-emerald-800/60"
+                        >
+                          {hist.H}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-1 text-center shrink-0 bg-slate-50/40 dark:bg-slate-800/20">
+                        <span
+                          title={`Total Sakit: ${hist.S} kali`}
+                          className="w-7 h-7 sm:w-8 sm:h-8 rounded-md font-mono font-bold text-xs inline-flex items-center justify-center tabular-nums bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200/80 dark:border-blue-800/60"
+                        >
+                          {hist.S}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-1 text-center shrink-0 bg-slate-50/40 dark:bg-slate-800/20">
+                        <span
+                          title={`Total Izin: ${hist.I} kali`}
+                          className="w-7 h-7 sm:w-8 sm:h-8 rounded-md font-mono font-bold text-xs inline-flex items-center justify-center tabular-nums bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-200/80 dark:border-amber-800/60"
+                        >
+                          {hist.I}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-1 text-center shrink-0 bg-slate-50/40 dark:bg-slate-800/20">
+                        <span
+                          title={`Total Alpa: ${hist.A} kali`}
+                          className="w-7 h-7 sm:w-8 sm:h-8 rounded-md font-mono font-bold text-xs inline-flex items-center justify-center tabular-nums bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200/80 dark:border-rose-800/60"
+                        >
+                          {hist.A}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-1 text-center shrink-0 bg-slate-50/40 dark:bg-slate-800/20">
+                        <span
+                          title={`Total Terlambat: ${hist.T} kali`}
+                          className="w-7 h-7 sm:w-8 sm:h-8 rounded-md font-mono font-bold text-xs inline-flex items-center justify-center tabular-nums bg-purple-50 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 border border-purple-200/80 dark:border-purple-800/60"
+                        >
+                          {hist.T}
+                        </span>
+                      </td>
                     </tr>
                   );
                 })
               ) : (
                 <tr>
-                  <td colSpan={6} className="py-10 text-center text-slate-400 dark:text-slate-500">
+                  <td colSpan={11} className="py-10 text-center text-slate-400 dark:text-slate-500">
                     <Users className="w-8 h-8 text-slate-300 dark:text-slate-600 mx-auto mb-2" />
                     Belum ada murid aktif yang terdaftar di kelas ini.
                   </td>
@@ -511,23 +649,27 @@ export const AttendanceView: React.FC<AttendanceViewProps> = ({
 
         {classStudents.length > 0 && (
           <div className="p-3.5 sm:p-4 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/60 flex flex-col md:flex-row items-center justify-between gap-3.5">
-            {/* 4 Rekap Status: Jumlah di atas, Keterangan Hadir/Sakit/Izin/Alpa di bawah */}
-            <div className="grid grid-cols-4 gap-2 sm:gap-2.5 w-full md:w-auto">
-              <div className="flex flex-col items-center justify-center px-3 py-1.5 rounded-xl bg-emerald-100/80 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800/70 text-emerald-800 dark:text-emerald-300 min-w-[62px]">
+            {/* 5 Rekap Status: Jumlah di atas, Keterangan Hadir/Sakit/Izin/Alpa/Terlambat di bawah */}
+            <div className="grid grid-cols-5 gap-1.5 sm:gap-2.5 w-full md:w-auto">
+              <div className="flex flex-col items-center justify-center px-2 sm:px-3 py-1.5 rounded-xl bg-emerald-100/80 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800/70 text-emerald-800 dark:text-emerald-300 min-w-[52px] sm:min-w-[62px]">
                 <span className="text-sm sm:text-base font-black tabular-nums leading-tight">{stats.hadir}</span>
                 <span className="text-[10px] sm:text-[11px] font-bold tracking-tight">Hadir</span>
               </div>
-              <div className="flex flex-col items-center justify-center px-3 py-1.5 rounded-xl bg-blue-100/80 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800/70 text-blue-800 dark:text-blue-300 min-w-[62px]">
+              <div className="flex flex-col items-center justify-center px-2 sm:px-3 py-1.5 rounded-xl bg-blue-100/80 dark:bg-blue-950/60 border border-blue-200 dark:border-blue-800/70 text-blue-800 dark:text-blue-300 min-w-[52px] sm:min-w-[62px]">
                 <span className="text-sm sm:text-base font-black tabular-nums leading-tight">{stats.sakit}</span>
                 <span className="text-[10px] sm:text-[11px] font-bold tracking-tight">Sakit</span>
               </div>
-              <div className="flex flex-col items-center justify-center px-3 py-1.5 rounded-xl bg-amber-100/80 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800/70 text-amber-800 dark:text-amber-300 min-w-[62px]">
+              <div className="flex flex-col items-center justify-center px-2 sm:px-3 py-1.5 rounded-xl bg-amber-100/80 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800/70 text-amber-800 dark:text-amber-300 min-w-[52px] sm:min-w-[62px]">
                 <span className="text-sm sm:text-base font-black tabular-nums leading-tight">{stats.izin}</span>
                 <span className="text-[10px] sm:text-[11px] font-bold tracking-tight">Izin</span>
               </div>
-              <div className="flex flex-col items-center justify-center px-3 py-1.5 rounded-xl bg-rose-100/80 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800/70 text-rose-800 dark:text-rose-300 min-w-[62px]">
+              <div className="flex flex-col items-center justify-center px-2 sm:px-3 py-1.5 rounded-xl bg-rose-100/80 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800/70 text-rose-800 dark:text-rose-300 min-w-[52px] sm:min-w-[62px]">
                 <span className="text-sm sm:text-base font-black tabular-nums leading-tight">{stats.alpa}</span>
                 <span className="text-[10px] sm:text-[11px] font-bold tracking-tight">Alpa</span>
+              </div>
+              <div className="flex flex-col items-center justify-center px-2 sm:px-3 py-1.5 rounded-xl bg-purple-100/80 dark:bg-purple-950/60 border border-purple-200 dark:border-purple-800/70 text-purple-800 dark:text-purple-300 min-w-[52px] sm:min-w-[62px]">
+                <span className="text-sm sm:text-base font-black tabular-nums leading-tight">{stats.terlambat}</span>
+                <span className="text-[10px] sm:text-[11px] font-bold tracking-tight">Terlambat</span>
               </div>
             </div>
 

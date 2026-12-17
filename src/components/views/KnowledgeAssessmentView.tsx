@@ -15,6 +15,7 @@ import {
   X,
   FileText,
   Check,
+  Link2,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import {
@@ -24,6 +25,12 @@ import {
   AppSettings,
 } from '../../types';
 import { normalizeClassKey } from '../../services/storage';
+import { getMaterialsForSemester, TP_OPTIONS } from '../../constants/materials';
+import {
+  ExternalSpreadsheetImportModal,
+  ImportedGradeItem,
+  MissingStudentBehavior,
+} from '../ui/ExternalSpreadsheetImportModal';
 
 interface KnowledgeAssessmentViewProps {
   students: Student[];
@@ -61,17 +68,24 @@ export const KnowledgeAssessmentView: React.FC<KnowledgeAssessmentViewProps> = (
     'Sumatif',
     'Tugas',
     'Ulangan Harian',
+    'STS',
+    'SAS',
     'PTS',
     'PAS',
     'Lainnya',
   ];
 
   const todayStr = new Date().toISOString().split('T')[0];
+  const semesterMaterials = useMemo(
+    () => getMaterialsForSemester(settings.semester),
+    [settings.semester]
+  );
 
   // Filters / Parameters
   const [selectedClassId, setSelectedClassId] = useState<string>(classes[0]?.id || '');
   const [subject, setSubject] = useState<string>(settings.subject || 'PJOK');
-  const [topic, setTopic] = useState<string>('Aturan & Taktik Permainan Bola Besar');
+  const [selectedTp, setSelectedTp] = useState<number>(1);
+  const [topic, setTopic] = useState<string>(semesterMaterials[0] || 'Permainan Sepak Bola');
   const [assessmentType, setAssessmentType] = useState<KnowledgeAssessment['assessmentType']>('Formatif');
   const [assessmentDate, setAssessmentDate] = useState<string>(todayStr);
 
@@ -88,8 +102,15 @@ export const KnowledgeAssessmentView: React.FC<KnowledgeAssessmentViewProps> = (
     }
   }, [settings.subject]);
 
-  // Student scores local edit state: { [studentId]: { score: number, notes: string } }
-  const [scoresMap, setScoresMap] = useState<Record<string, { score: number; notes: string }>>({});
+  // Keep topic synchronized when semester changes in Pengaturan
+  useEffect(() => {
+    if (semesterMaterials.length > 0 && !semesterMaterials.includes(topic)) {
+      setTopic(semesterMaterials[0]);
+    }
+  }, [settings.semester, semesterMaterials]);
+
+  // Student scores local edit state: { [studentId]: { score: number | '', notes: string } }
+  const [scoresMap, setScoresMap] = useState<Record<string, { score: number | ''; notes: string }>>({});
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedStudentIds, setSelectedStudentIds] = useState<string[]>([]);
   const [saveSuccessMsg, setSaveSuccessMsg] = useState<string | null>(null);
@@ -100,64 +121,127 @@ export const KnowledgeAssessmentView: React.FC<KnowledgeAssessmentViewProps> = (
   const [showUploadModal, setShowUploadModal] = useState(false);
   const [uploadFileName, setUploadFileName] = useState('');
   const [uploadPreview, setUploadPreview] = useState<UploadPreviewItem[]>([]);
+  const [uploadMissingBehavior, setUploadMissingBehavior] = useState<MissingStudentBehavior>('blank');
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [showTemplateDropdown, setShowTemplateDropdown] = useState(false);
+  const [showExternalImportModal, setShowExternalImportModal] = useState(false);
 
   // Selected class item
   const currentClass = useMemo(() => {
     return classes.find((c) => c.id === selectedClassId);
   }, [classes, selectedClassId]);
 
+  const isSameClass = (recordClassId: string) => {
+    if (recordClassId === selectedClassId) return true;
+    if (!currentClass) return false;
+    if (recordClassId.toLowerCase() === currentClass.name.toLowerCase()) return true;
+    return (
+      normalizeClassKey(recordClassId) === normalizeClassKey(currentClass.name) ||
+      normalizeClassKey(recordClassId) === normalizeClassKey(currentClass.id)
+    );
+  };
+
   // Active students for selected class with name and normalized key fallback
   const classStudents = useMemo(() => {
     return students
-      .filter((s) => {
-        if (!s.isActive) return false;
-        if (s.classId === selectedClassId) return true;
-        if (currentClass) {
-          if (s.classId.toLowerCase() === currentClass.name.toLowerCase()) return true;
-          return (
-            normalizeClassKey(s.classId) === normalizeClassKey(currentClass.name) ||
-            normalizeClassKey(s.classId) === normalizeClassKey(currentClass.id)
-          );
-        }
-        return false;
-      })
+      .filter((s) => s.isActive && isSameClass(s.classId))
       .sort((a, b) => a.name.localeCompare(b.name, 'id-ID'));
   }, [students, selectedClassId, currentClass]);
 
-  // Load existing saved scores when class, topic, or assessmentType changes
+  const isStsSasType =
+    assessmentType === 'STS' ||
+    assessmentType === 'SAS' ||
+    assessmentType === 'PTS' ||
+    assessmentType === 'PAS';
+
+  const matchesCurrentRecord = (a: KnowledgeAssessment, studentId: string) => {
+    if (!isSameClass(a.classId)) return false;
+    if (a.academicYear && settings.academicYear && a.academicYear !== settings.academicYear) return false;
+    if (a.semester && settings.semester && a.semester !== settings.semester) return false;
+    if (a.assessmentType !== assessmentType) return false;
+    if (a.studentId !== studentId) return false;
+    if (!isStsSasType) {
+      if (typeof a.tpNumber === 'number') {
+        return a.tpNumber === selectedTp;
+      }
+      return a.topic === topic;
+    }
+    return a.topic === topic;
+  };
+
+  // Track which TP (1..5) already have saved scores for this class & assessment type
+  const tpSavedCounts = useMemo(() => {
+    const counts: Record<number, { count: number; topic?: string }> = {
+      1: { count: 0 },
+      2: { count: 0 },
+      3: { count: 0 },
+      4: { count: 0 },
+      5: { count: 0 },
+    };
+    existingAssessments.forEach((a) => {
+      if (!isSameClass(a.classId)) return;
+      if (a.academicYear && settings.academicYear && a.academicYear !== settings.academicYear) return;
+      if (a.semester && settings.semester && a.semester !== settings.semester) return;
+      if (a.assessmentType !== assessmentType) return;
+      if (typeof a.tpNumber === 'number' && a.tpNumber >= 1 && a.tpNumber <= 5) {
+        counts[a.tpNumber].count += 1;
+        if (!counts[a.tpNumber].topic && a.topic) {
+          counts[a.tpNumber].topic = a.topic;
+        }
+      }
+    });
+    return counts;
+  }, [existingAssessments, selectedClassId, currentClass, assessmentType, settings.academicYear, settings.semester]);
+
+  const handleSelectTp = (tp: number) => {
+    setSelectedTp(tp);
+    const savedTopic = tpSavedCounts[tp]?.topic;
+    if (savedTopic) {
+      setTopic(savedTopic);
+    } else if (semesterMaterials.length > 0) {
+      setTopic(semesterMaterials[(tp - 1) % semesterMaterials.length]);
+    }
+  };
+
+  // Load existing saved scores when class, TP, topic, or assessmentType changes
   useEffect(() => {
-    const map: Record<string, { score: number; notes: string }> = {};
+    const map: Record<string, { score: number | ''; notes: string }> = {};
+    const hasAnySavedForThisAssessment = classStudents.some((st) =>
+      existingAssessments.some((a) => matchesCurrentRecord(a, st.id))
+    );
 
     classStudents.forEach((st) => {
-      // Find matching existing record
-      const found = existingAssessments.find(
-        (a) =>
-          a.classId === selectedClassId &&
-          a.subject === subject &&
-          a.topic === topic &&
-          a.assessmentType === assessmentType &&
-          a.studentId === st.id
-      );
+      const found = existingAssessments.find((a) => matchesCurrentRecord(a, st.id));
 
       if (found) {
         map[st.id] = { score: found.score, notes: found.notes || '' };
       } else {
-        map[st.id] = { score: 80, notes: '' };
+        // Jika sudah ada nilai tersimpan di kelas/TP ini, murid yang belum punya record dibiarkan kosong ('')
+        map[st.id] = { score: hasAnySavedForThisAssessment ? '' : 80, notes: '' };
       }
     });
 
     setScoresMap(map);
     setSaveSuccessMsg(null);
-  }, [selectedClassId, subject, topic, assessmentType, classStudents, existingAssessments]);
+  }, [selectedClassId, subject, selectedTp, topic, assessmentType, classStudents, existingAssessments, settings.academicYear, settings.semester]);
 
-  const handleScoreChange = (studentId: string, val: number) => {
+  const handleScoreChange = (studentId: string, rawVal: string) => {
+    if (rawVal.trim() === '') {
+      setScoresMap((prev) => ({
+        ...prev,
+        [studentId]: {
+          ...(prev[studentId] || { notes: '' }),
+          score: '',
+        },
+      }));
+      return;
+    }
+    const val = Number(rawVal);
     const clamped = Math.min(100, Math.max(0, isNaN(val) ? 0 : val));
     setScoresMap((prev) => ({
       ...prev,
       [studentId]: {
-        ...prev[studentId],
+        ...(prev[studentId] || { notes: '' }),
         score: clamped,
       },
     }));
@@ -178,11 +262,14 @@ export const KnowledgeAssessmentView: React.FC<KnowledgeAssessmentViewProps> = (
     s.name.toLowerCase().includes(searchTerm.toLowerCase()) || s.nis.includes(searchTerm)
   );
 
-  // Calculate live average
+  // Calculate live average (hanya dari murid yang memiliki nilai)
   const averageScore = useMemo(() => {
-    if (classStudents.length === 0) return 0;
-    const total = classStudents.reduce((sum, s) => sum + (scoresMap[s.id]?.score || 0), 0);
-    return Math.round((total / classStudents.length) * 10) / 10;
+    const validScores = classStudents
+      .map((s) => scoresMap[s.id]?.score)
+      .filter((sc): sc is number => typeof sc === 'number' && !Number.isNaN(sc));
+    if (validScores.length === 0) return 0;
+    const total = validScores.reduce((sum, sc) => sum + sc, 0);
+    return Math.round((total / validScores.length) * 10) / 10;
   }, [classStudents, scoresMap]);
 
   const isAllSelected = displayedStudents.length > 0 && displayedStudents.every((s) => selectedStudentIds.includes(s.id));
@@ -208,14 +295,7 @@ export const KnowledgeAssessmentView: React.FC<KnowledgeAssessmentViewProps> = (
     if (confirm(`Apakah Anda yakin ingin menghapus/mengosongkan nilai untuk ${count} murid yang dicentang?`)) {
       const recordIdsToDelete: string[] = [];
       selectedStudentIds.forEach((studentId) => {
-        const found = existingAssessments.find(
-          (a) =>
-            a.classId === selectedClassId &&
-            a.subject === subject &&
-            a.topic === topic &&
-            a.assessmentType === assessmentType &&
-            a.studentId === studentId
-        );
+        const found = existingAssessments.find((a) => matchesCurrentRecord(a, studentId));
         if (found) recordIdsToDelete.push(found.id);
       });
 
@@ -232,7 +312,7 @@ export const KnowledgeAssessmentView: React.FC<KnowledgeAssessmentViewProps> = (
       setScoresMap((prev) => {
         const next = { ...prev };
         selectedStudentIds.forEach((sid) => {
-          next[sid] = { score: 0, notes: '' };
+          next[sid] = { score: '', notes: '' };
         });
         return next;
       });
@@ -311,7 +391,7 @@ export const KnowledgeAssessmentView: React.FC<KnowledgeAssessmentViewProps> = (
         }
 
         const ws = wb.Sheets[firstSheetName];
-        const rawData: any[][] = XLSX.utils.sheet_to_json(ws, { header: 1 });
+        const rawData: any[][] = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
 
         if (!rawData || rawData.length === 0) {
           throw new Error('File kosong atau format tidak sesuai.');
@@ -326,12 +406,12 @@ export const KnowledgeAssessmentView: React.FC<KnowledgeAssessmentViewProps> = (
 
         for (let r = 0; r < Math.min(10, rawData.length); r++) {
           const row = rawData[r] || [];
-          const lowerRow = row.map((c) => String(c || '').toLowerCase().trim());
+          const lowerRow = Array.from(row, (c) => String(c ?? '').toLowerCase().trim());
 
-          const idxNis = lowerRow.findIndex((c) => c === 'nis' || c.includes('nomor induk') || c === 'nisn');
-          const idxName = lowerRow.findIndex((c) => c.includes('nama') || c.includes('siswa') || c.includes('murid'));
-          const idxScore = lowerRow.findIndex((c) => c.includes('nilai') || c.includes('skor') || c === 'score');
-          const idxNotes = lowerRow.findIndex((c) => c.includes('catatan') || c.includes('keterangan') || c.includes('notes'));
+          const idxNis = lowerRow.findIndex((c = '') => c === 'nis' || c.includes('nomor induk') || c === 'nisn');
+          const idxName = lowerRow.findIndex((c = '') => c.includes('nama') || c.includes('siswa') || c.includes('murid'));
+          const idxScore = lowerRow.findIndex((c = '') => c.includes('nilai') || c.includes('skor') || c === 'score');
+          const idxNotes = lowerRow.findIndex((c = '') => c.includes('catatan') || c.includes('keterangan') || c.includes('notes'));
 
           if (idxScore !== -1 && (idxName !== -1 || idxNis !== -1)) {
             headerRowIdx = r;
@@ -431,24 +511,87 @@ export const KnowledgeAssessmentView: React.FC<KnowledgeAssessmentViewProps> = (
 
   // Apply previewed scores to state
   const handleApplyUpload = () => {
-    let appliedCount = 0;
+    const matchedMap = new Map<string, UploadPreviewItem>();
+    uploadPreview.forEach((item) => {
+      if (item.matchedStudent && item.status === 'matched') {
+        matchedMap.set(item.matchedStudent.id, item);
+      }
+    });
+
+    let missingCount = 0;
     setScoresMap((prev) => {
       const next = { ...prev };
-      uploadPreview.forEach((item) => {
-        if (item.matchedStudent && item.status === 'matched') {
-          next[item.matchedStudent.id] = {
-            score: item.score,
-            notes: item.notes || next[item.matchedStudent.id]?.notes || '',
+      classStudents.forEach((student) => {
+        const matched = matchedMap.get(student.id);
+        if (matched) {
+          next[student.id] = {
+            score: matched.score,
+            notes: matched.notes || next[student.id]?.notes || '',
           };
-          appliedCount++;
+        } else {
+          missingCount++;
+          next[student.id] = {
+            score: uploadMissingBehavior === 'zero' ? 0 : '',
+            notes: next[student.id]?.notes || '',
+          };
         }
       });
       return next;
     });
 
+    const missingText =
+      missingCount > 0
+        ? ` (${missingCount} murid yang tidak ada di berkas ${
+            uploadMissingBehavior === 'zero' ? 'diisi 0' : 'dikosongkan'
+          })`
+        : '';
+
     setShowUploadModal(false);
     setSaveSuccessMsg(
-      `Berhasil mengimpor ${appliedCount} nilai dari berkas "${uploadFileName}". Jangan lupa klik "Simpan Nilai" untuk menyimpan perubahan!`
+      `Berhasil mengimpor ${matchedMap.size} nilai dari berkas "${uploadFileName}"${missingText}. Jangan lupa klik "Simpan Nilai" untuk menyimpan perubahan!`
+    );
+  };
+
+  // Apply imported scores from ExternalSpreadsheetImportModal
+  const handleApplyExternalImport = (
+    items: ImportedGradeItem[],
+    sourceLabel: string,
+    missingBehavior: MissingStudentBehavior = 'blank'
+  ) => {
+    const importedMap = new Map<string, ImportedGradeItem>();
+    items.forEach((item) => importedMap.set(item.studentId, item));
+
+    let missingCount = 0;
+    setScoresMap((prev) => {
+      const next = { ...prev };
+      classStudents.forEach((student) => {
+        const matched = importedMap.get(student.id);
+        if (matched) {
+          next[student.id] = {
+            score: matched.score,
+            notes: matched.notes || next[student.id]?.notes || '',
+          };
+        } else {
+          missingCount++;
+          next[student.id] = {
+            score: missingBehavior === 'zero' ? 0 : '',
+            notes: next[student.id]?.notes || '',
+          };
+        }
+      });
+      return next;
+    });
+
+    const missingText =
+      missingCount > 0
+        ? ` (${missingCount} murid yang tidak ada di spreadsheet ${
+            missingBehavior === 'zero' ? 'diisi 0' : 'dikosongkan'
+          })`
+        : '';
+
+    setShowExternalImportModal(false);
+    setSaveSuccessMsg(
+      `Berhasil mengambil ${items.length} nilai dari "${sourceLabel}"${missingText}. Jangan lupa klik "Simpan Nilai" untuk menyimpan perubahan!`
     );
   };
 
@@ -467,35 +610,65 @@ export const KnowledgeAssessmentView: React.FC<KnowledgeAssessmentViewProps> = (
     setSaveSuccessMsg(null);
 
     try {
-      const recordsToSave: KnowledgeAssessment[] = classStudents.map((student) => {
-        const item = scoresMap[student.id] || { score: 80, notes: '' };
-        const existing = existingAssessments.find(
-          (a) =>
-            a.classId === selectedClassId &&
-            a.subject === subject &&
-            a.topic === topic &&
-            a.assessmentType === assessmentType &&
-            a.studentId === student.id
-        );
+      const recordsToSave: KnowledgeAssessment[] = [];
+      const idsToDelete: string[] = [];
 
-        return {
-          id: existing ? existing.id : `kn-${selectedClassId}-${assessmentType}-${topic.replace(/\s+/g, '_')}-${student.id}`,
+      classStudents.forEach((student) => {
+        const item = scoresMap[student.id] || { score: '', notes: '' };
+        const existing = existingAssessments.find((a) => matchesCurrentRecord(a, student.id));
+
+        if (item.score === '' || item.score === null || item.score === undefined) {
+          if (existing) {
+            idsToDelete.push(existing.id);
+          }
+          return;
+        }
+
+        const numericScore = Math.min(100, Math.max(0, Number(item.score) || 0));
+
+        recordsToSave.push({
+          id: existing
+            ? existing.id
+            : isStsSasType
+            ? `kn-${selectedClassId}-${assessmentType}-${topic.replace(/\s+/g, '_')}-${student.id}`
+            : `kn-${selectedClassId}-tp${selectedTp}-${assessmentType}-${student.id}`,
           date: assessmentDate,
           classId: selectedClassId,
           subject,
           topic,
+          tpNumber: isStsSasType ? undefined : selectedTp,
           assessmentType,
           studentId: student.id,
           studentName: student.name,
-          score: item.score,
+          score: numericScore,
           notes: item.notes,
           academicYear: settings.academicYear,
           semester: settings.semester,
-        };
+        });
       });
 
-      await onSaveAssessmentBatch(recordsToSave);
-      setSaveSuccessMsg(`Nilai pengetahuan "${topic}" (${assessmentType}) berhasil disimpan! Mengalihkan ke menu dashboard...`);
+      if (recordsToSave.length === 0 && idsToDelete.length === 0) {
+        alert('Silakan isi atau impor minimal satu nilai terlebih dahulu.');
+        setIsSaving(false);
+        return;
+      }
+
+      if (idsToDelete.length > 0) {
+        if (onBatchDeleteAssessments) {
+          await onBatchDeleteAssessments(idsToDelete);
+        } else {
+          for (const id of idsToDelete) {
+            await onDeleteAssessment(id);
+          }
+        }
+      }
+
+      if (recordsToSave.length > 0) {
+        await onSaveAssessmentBatch(recordsToSave);
+      }
+
+      const labelTp = isStsSasType ? assessmentType : `TP ${selectedTp} (${assessmentType})`;
+      setSaveSuccessMsg(`Nilai pengetahuan ${labelTp} - "${topic}" berhasil disimpan! Mengalihkan ke menu dashboard...`);
       if (onNavigateToDashboard) {
         setTimeout(() => {
           onNavigateToDashboard();
@@ -585,6 +758,16 @@ export const KnowledgeAssessmentView: React.FC<KnowledgeAssessmentViewProps> = (
 
           <button
             type="button"
+            disabled={classStudents.length === 0}
+            onClick={() => setShowExternalImportModal(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-300 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-xs font-semibold shadow-2xs disabled:opacity-50 transition-colors cursor-pointer"
+          >
+            <Link2 className="w-3.5 h-3.5" />
+            <span>Ambil dari Spreadsheet Lain</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => fileInputRef.current?.click()}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-xs font-semibold shadow-2xs transition-colors"
           >
@@ -628,10 +811,59 @@ export const KnowledgeAssessmentView: React.FC<KnowledgeAssessmentViewProps> = (
       )}
 
       {/* Filter / Setting Parameter Box */}
-      <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200/80 dark:border-slate-800 shadow-2xs space-y-3">
-        <div className="text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
-          Parameter Asesmen Pengetahuan
+      <div className="bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200/80 dark:border-slate-800 shadow-2xs space-y-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
+            Parameter Asesmen Pengetahuan
+          </div>
+          <span className="text-[11px] font-semibold px-2.5 py-0.5 rounded-md bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
+            Semester {settings.semester} (Pengaturan)
+          </span>
         </div>
+
+        {/* TP 1 - TP 5 Quick Selector */}
+        {!isStsSasType && (
+          <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="text-xs font-bold text-slate-700 dark:text-slate-200">
+              Pilih Tujuan Pembelajaran (TP):
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {TP_OPTIONS.map((tp) => {
+                const isActive = selectedTp === tp;
+                const savedInfo = tpSavedCounts[tp];
+                const hasSaved = savedInfo && savedInfo.count > 0;
+                return (
+                  <button
+                    key={tp}
+                    type="button"
+                    onClick={() => handleSelectTp(tp)}
+                    title={
+                      hasSaved
+                        ? `TP ${tp} sudah tersimpan (${savedInfo.topic || 'Materi tersimpan'})`
+                        : `Pilih TP ${tp}`
+                    }
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all border cursor-pointer ${
+                      isActive
+                        ? 'bg-blue-600 text-white border-blue-700 shadow-xs ring-2 ring-blue-400/40'
+                        : hasSaved
+                        ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-300 border-emerald-300 dark:border-emerald-800 hover:bg-emerald-100'
+                        : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'
+                    }`}
+                  >
+                    <span>TP {tp}</span>
+                    {hasSaved && (
+                      <Check
+                        className={`w-3.5 h-3.5 ${
+                          isActive ? 'text-white' : 'text-emerald-600 dark:text-emerald-400'
+                        }`}
+                      />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
           <div>
@@ -682,15 +914,22 @@ export const KnowledgeAssessmentView: React.FC<KnowledgeAssessmentViewProps> = (
 
           <div>
             <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
-              Materi / Pokok Bahasan
+              Materi (Semester {settings.semester})
             </label>
-            <input
-              type="text"
+            <select
               value={topic}
               onChange={(e) => setTopic(e.target.value)}
-              placeholder="Contoh: Limit Fungsi"
-              className="w-full text-xs px-3 py-2 border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white rounded-lg focus:ring-2 focus:ring-blue-500 dark:placeholder-slate-500"
-            />
+              className="w-full text-xs px-3 py-2 border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white rounded-lg focus:ring-2 focus:ring-blue-500 font-medium"
+            >
+              {!semesterMaterials.includes(topic) && topic && (
+                <option value={topic}>{topic}</option>
+              )}
+              {semesterMaterials.map((mat) => (
+                <option key={mat} value={mat}>
+                  {mat}
+                </option>
+              ))}
+            </select>
           </div>
 
           <div>
@@ -718,6 +957,7 @@ export const KnowledgeAssessmentView: React.FC<KnowledgeAssessmentViewProps> = (
               Statistik Nilai Kelas {currentClass?.name}
             </h4>
             <p className="text-xs text-blue-700 dark:text-blue-300">
+              {!isStsSasType && <span className="font-bold mr-1">TP {selectedTp} ·</span>}
               Materi: <span className="font-semibold">{topic}</span> ({assessmentType}) · {classStudents.length} murid dinilai
             </p>
           </div>
@@ -825,8 +1065,13 @@ export const KnowledgeAssessmentView: React.FC<KnowledgeAssessmentViewProps> = (
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
               {displayedStudents.length > 0 ? (
                 displayedStudents.map((student, idx) => {
-                  const item = scoresMap[student.id] || { score: 80, notes: '' };
-                  const isRemedial = item.score < 75;
+                  const item = scoresMap[student.id] || { score: '', notes: '' };
+                  const hasScore =
+                    item.score !== '' &&
+                    item.score !== null &&
+                    item.score !== undefined &&
+                    !Number.isNaN(Number(item.score));
+                  const isRemedial = hasScore && Number(item.score) < 75;
                   const isSelected = selectedStudentIds.includes(student.id);
 
                   return (
@@ -862,18 +1107,25 @@ export const KnowledgeAssessmentView: React.FC<KnowledgeAssessmentViewProps> = (
                             min={0}
                             max={100}
                             value={item.score}
-                            onChange={(e) => handleScoreChange(student.id, Number(e.target.value))}
+                            placeholder="-"
+                            onChange={(e) => handleScoreChange(student.id, e.target.value)}
                             className={`w-20 text-center font-mono font-bold text-xs px-2 py-1 border rounded focus:ring-2 focus:ring-blue-500 tabular-nums ${
-                              isRemedial
+                              !hasScore
+                                ? 'border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/50 text-slate-400 dark:text-slate-500'
+                                : isRemedial
                                 ? 'border-rose-300 dark:border-rose-900 bg-rose-50/50 dark:bg-rose-950/60 text-rose-800 dark:text-rose-300'
                                 : 'border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white bg-white dark:bg-slate-800'
                             }`}
                           />
-                          {isRemedial && (
+                          {!hasScore ? (
+                            <span className="text-[10px] font-medium text-slate-400 dark:text-slate-500 bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded">
+                              Kosong
+                            </span>
+                          ) : isRemedial ? (
                             <span className="text-[10px] font-bold text-rose-600 dark:text-rose-400 bg-rose-100 dark:bg-rose-950/80 px-1.5 py-0.5 rounded">
                               Remedial
                             </span>
-                          )}
+                          ) : null}
                         </div>
                       </td>
                       <td className="py-2.5 px-4">
@@ -1043,8 +1295,35 @@ export const KnowledgeAssessmentView: React.FC<KnowledgeAssessmentViewProps> = (
                 </div>
               </div>
 
-              <div className="text-[11px] text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-800/40 p-3 rounded-lg border border-slate-200 dark:border-slate-800">
-                💡 <span className="font-semibold text-slate-700 dark:text-slate-300">Petunjuk:</span> Nilai yang cocok akan otomatis mengisi tabel input. Anda masih bisa meninjau dan mengedit sebelum menekan tombol <strong>Simpan Nilai</strong>.
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3 rounded-xl bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/60">
+                <div className="text-[11px] text-amber-900 dark:text-amber-200 leading-snug">
+                  <span className="font-bold">Jika nama murid tidak ada di file Excel:</span>{' '}
+                  <span className="opacity-85">kemungkinan murid tidak mengikuti asesmen.</span>
+                </div>
+                <div className="inline-flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setUploadMissingBehavior('blank')}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
+                      uploadMissingBehavior === 'blank'
+                        ? 'bg-amber-600 text-white border-amber-600 shadow-2xs'
+                        : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700'
+                    }`}
+                  >
+                    Kosongkan (-)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setUploadMissingBehavior('zero')}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
+                      uploadMissingBehavior === 'zero'
+                        ? 'bg-amber-600 text-white border-amber-600 shadow-2xs'
+                        : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700'
+                    }`}
+                  >
+                    Isi 0 (Nol)
+                  </button>
+                </div>
               </div>
             </div>
 
@@ -1070,6 +1349,22 @@ export const KnowledgeAssessmentView: React.FC<KnowledgeAssessmentViewProps> = (
           </div>
         </div>
       )}
+
+      {/* External Spreadsheet Import Modal */}
+      <ExternalSpreadsheetImportModal
+        isOpen={showExternalImportModal}
+        title={
+          isStsSasType
+            ? `Ambil Nilai ${assessmentType} dari Spreadsheet Lain`
+            : `Ambil Nilai TP ${selectedTp} (${assessmentType}) dari Spreadsheet Lain`
+        }
+        classNameLabel={currentClass?.name || ''}
+        students={classStudents}
+        targetTp={!isStsSasType ? selectedTp : undefined}
+        targetLabel={isStsSasType ? assessmentType : `TP ${selectedTp}`}
+        onClose={() => setShowExternalImportModal(false)}
+        onApply={handleApplyExternalImport}
+      />
     </div>
   );
 };
